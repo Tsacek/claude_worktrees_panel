@@ -287,7 +287,7 @@ foreach ($wt in $worktrees) {
         path = $dir; name = (Split-Path $dir -Leaf); branch = $wt.branch; head = $wt.head
         detached = [bool]$wt.detached; main = [bool]$isMain
         status = ''; detail = ''; commits = 0; unpushed = 0; behindRemote = 0; behindBase = 0
-        remote = $false; pr = $null; leftover = $false
+        remote = $false; pr = $null; leftover = $false; orphans = $null
         files = 0; ins = 0; del = 0; dirtyFiles = 0; dirtyIns = 0; dirtyDel = 0; lastCommit = [int64]0
         sessions = @()
     }
@@ -341,6 +341,10 @@ foreach ($wt in $worktrees) {
         } else {
             $row.unpushed = $row.commits
         }
+    } elseif ($wt.detached) {
+        # Commits only this detached HEAD holds: on no branch and no remote. A failed count reads as "some".
+        $n = Invoke-Git $dir @('rev-list', '--count', 'HEAD', '--not', '--branches', '--remotes')
+        $row.orphans = if ("$n" -match '^\d+$') { [int]$n } else { 1 }
     }
 }
 

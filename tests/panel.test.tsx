@@ -169,6 +169,34 @@ test('unfolding the done group shows the removable worktree with a pick box', as
   await ui.unmount()
 })
 
+const DETACHED_PATH = 'D:\Git\app\.claude\worktrees\loose'
+const detached = (orphans?: number): WtSnapshot => ({
+  ...SNAP,
+  worktrees: [
+    ...SNAP.worktrees,
+    { ...SNAP.worktrees[SNAP.worktrees.length - 1]!, path: DETACHED_PATH, name: 'loose', branch: '', detached: true, status: 'detached', commits: 0, unpushed: 0, orphans },
+  ],
+})
+
+test('a detached worktree with nothing unique can be removed, and says why', async ($, on) => {
+  seed(on, { snap: detached(0) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'fold:done' })
+  expect(await ui.find({ type: 'Button', key: `pick:${DETACHED_PATH}` })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /nothing unique: safe to remove/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+for (const orphans of [2, undefined]) {
+  test(`a detached worktree is kept while its commits are ${orphans ? 'on no branch' : 'not yet counted'}`, async ($, on) => {
+    seed(on, { snap: detached(orphans) })
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    expect(await ui.find({ type: 'Button', key: `pick:${DETACHED_PATH}` })).toBeFalsy()
+    if (orphans) expect(await ui.find({ type: 'Text', text: /2 commits on no branch: create a branch/ })).toBeTruthy()
+    await ui.unmount()
+  })
+}
+
 test('a row opens to its sessions and actions', async ($, on) => {
   seed(on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })

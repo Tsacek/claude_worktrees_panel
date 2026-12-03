@@ -67,7 +67,7 @@ const GROUPS: { id: WtGroup; title: string; icon: string; color: Color; hex: str
     tip: 'Uncommitted changes, unpushed commits, behind the remote, commits after a merge, or a session waiting',
   },
   { id: 'review', title: 'In review', icon: '⇄', color: 'suggestion', hex: '#378ADD', tip: 'An open or draft PR' },
-  { id: 'pushed', title: 'Pushed, no PR', icon: '↑', color: 'inactive', hex: '#888780', tip: 'On the remote without a PR, or detached' },
+  { id: 'pushed', title: 'Pushed, no PR', icon: '↑', color: 'inactive', hex: '#888780', tip: 'On the remote without a PR' },
   {
     id: 'done',
     title: 'Done, can remove',
@@ -286,6 +286,9 @@ function groupOf(row: WtRow): WtGroup {
   if (needs) return 'needs'
   if (row.status === 'pr') return 'review'
   if (row.status === 'merged' || row.status === 'empty') return 'done'
+  // Detached: commits held nowhere else need a branch; none at all means nothing is lost by removing it.
+  if (row.status === 'detached' && row.orphans) return 'needs'
+  if (row.status === 'detached' && row.orphans === 0) return 'done'
   return 'pushed'
 }
 
@@ -303,6 +306,14 @@ function matches(row: WtRow, q: string): boolean {
     .split(/\s+/)
     .filter(Boolean)
     .every(w => hay.includes(w))
+}
+
+// What a detached worktree is, and whether removing it would lose commits.
+function detachedText(row: WtRow): string {
+  const what = 'No branch is checked out here (detached HEAD), so there is nothing to push or open a PR for.'
+  if (row.orphans === 0) return `${what} Its commits are all on a branch or the remote: removing it loses nothing.`
+  if (row.orphans) return `${what} ${plural(row.orphans, 'commit')} exist only here: run "git switch -c <name>" in it to keep them.`
+  return `${what} Refresh to check whether its commits are kept elsewhere.`
 }
 
 function factsLine(row: WtRow, now: number): string {
@@ -335,7 +346,10 @@ function notRemovable(row: WtRow, cwd: string, now: number): string {
   if (row.status === 'merged') return ''
   if (row.status === 'local' || row.status === 'ahead' || row.unpushed > 0) return 'unpushed commits'
   if (row.status === 'merged+') return 'commits after merge'
-  if (row.status === 'detached') return 'detached'
+  if (row.status === 'detached') {
+    if (row.orphans === 0) return ''
+    return row.orphans ? `${plural(row.orphans, 'commit')} on no branch` : 'detached, not checked yet: refresh'
+  }
   return ''
 }
 
@@ -363,7 +377,11 @@ function nextStep(row: WtRow, keep: string): { text: string; short: string; colo
       ? { text: `keep: ${keep}`, short: '⊘', color: 'inactive' }
       : { text: 'safe to remove', short: '✓', color: 'success' }
   }
-  if (row.status === 'detached') return { text: 'detached HEAD', short: '⊗', color: 'subtle' }
+  if (row.status === 'detached') {
+    if (row.orphans) return { text: `${plural(row.orphans, 'commit')} on no branch: create a branch`, short: `⊗ ${fmtCount(row.orphans)}`, color: 'warning' }
+    if (row.orphans === 0 && !keep) return { text: 'no branch, nothing unique: safe to remove', short: '✓', color: 'success' }
+    return { text: keep ? `keep: ${keep}` : 'detached HEAD', short: '⊗', color: 'subtle' }
+  }
   return null
 }
 
@@ -1314,6 +1332,7 @@ export const register: Register = on => {
           <Box flexDirection="column">
             {facts ? <Text dimColor>{facts}</Text> : null}
             {row.pr ? <Link href={row.pr.url} label={`PR ${row.pr.id} · ${row.pr.title} (${row.pr.status})`} /> : null}
+            {row.status === 'detached' ? <Text dimColor>{detachedText(row)}</Text> : null}
             {keep && keep !== 'main checkout' ? <Text dimColor>{`kept from cleanup: ${keep}`}</Text> : null}
             <Text dimColor mono>
               {row.path}

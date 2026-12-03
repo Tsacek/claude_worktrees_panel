@@ -52,6 +52,8 @@ export type WtRow = {
   dirtyDel: number
   lastCommit: number
   sessions: WtSession[]
+  /** Detached HEAD: commits reachable from no branch and no remote. Unset before the first scan that counts them. */
+  orphans?: number | null
   /** Prunable, yet the folder is still there: a delete that stopped partway. */
   leftover?: boolean
 }

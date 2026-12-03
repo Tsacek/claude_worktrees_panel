@@ -9,10 +9,11 @@ and cleans build output.
 Every git worktree of the session's repository lands in one group:
 
 - **Needs you**: uncommitted changes, unpushed commits, commits behind the remote, commits after a
-  merged PR, or a session waiting for you
+  merged PR, a detached HEAD whose commits are on no branch, or a session waiting for you
 - **In review**: an open or draft PR
-- **Pushed, no PR**: pushed without a PR, or detached
-- **Done, can remove**: merged PR, no commits, or folder gone (folded by default)
+- **Pushed, no PR**: pushed without a PR
+- **Done, can remove**: merged PR, no commits, a detached HEAD whose commits are all on a branch or
+  the remote, or folder gone (folded by default)
 - **Main checkout**
 
 It also shows each worktree's disk use, removes finished worktrees safely, and can delete build output
