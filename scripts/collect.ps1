@@ -393,8 +393,18 @@ try {
     [IO.File]::WriteAllText($cachePath, (ConvertTo-Json -InputObject $keep -Compress), $utf8)
 } catch { }
 
+# The drive the worktrees live on (the first linked one, else the repository). A UNC path has none.
+$disk = $null
+try {
+    $diskPath = @($rows | Where-Object { -not $_.main } | Select-Object -First 1).path
+    if (-not $diskPath) { $diskPath = $Repo }
+    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($diskPath)))
+    $disk = [pscustomobject]@{ name = $drive.Name.TrimEnd('\'); label = [string]$drive.VolumeLabel; total = [int64]$drive.TotalSize; free = [int64]$drive.AvailableFreeSpace }
+} catch { }
+
 $doc = [pscustomobject]@{
-    generatedAt = [int64]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+    disk        = $disk
+    generatedAt =[int64]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
     repo        = $Repo
     base        = $baseRef
     prEnabled   = [bool]$lookup

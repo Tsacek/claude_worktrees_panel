@@ -214,6 +214,7 @@ function fmtCount(n: number): string {
 }
 
 function fmtBytes(b: number): string {
+  if (b >= 2 ** 40) return `${(b / 2 ** 40).toFixed(1)} TB`
   if (b >= 10 * 2 ** 30) return `${Math.round(b / 2 ** 30)} GB`
   if (b >= 2 ** 30) return `${(b / 2 ** 30).toFixed(1)} GB`
   return `${Math.max(1, Math.round(b / 2 ** 20))} MB`
@@ -1059,10 +1060,15 @@ export const register: Register = on => {
         </Box>
       )
     }
+    // "426 GB of 1.8 TB · D: Data · 500 GB free": the worktrees' share of their drive.
+    const disk = snap?.disk
+    const diskText = disk?.total
+      ? `${totalBytes ? ' of ' : ' · '}${fmtBytes(disk.total)} · ${disk.name}${disk.label ? ` ${disk.label}` : ''} · ${fmtBytes(disk.free)} free`
+      : ''
     // The All tile spans the row above the three group filters.
     const tiles = (
       <Box flexDirection="column" gap={1}>
-        <Box flexDirection="row">{tile('all', String(rows.length), `All worktrees${withBytes(totalBytes)}`, 'text')}</Box>
+        <Box flexDirection="row">{tile('all', String(rows.length), `All worktrees${withBytes(totalBytes)}${diskText}`, 'text')}</Box>
         <Box flexDirection="row" gap={1} flexWrap="wrap">
           {tile('needs', String(count('needs')), 'Need you', 'warning')}
           {tile('review', String(count('review')), 'In review', 'suggestion')}

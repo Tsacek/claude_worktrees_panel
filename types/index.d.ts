@@ -85,6 +85,8 @@ export type WtSnapshot = {
   prIssue?: WtPrIssue | null
   /** The config's folder patterns the panel can clean; empty lists hide cleaning. */
   build?: { dirs: string[]; binaries: string[] }
+  /** The drive the worktrees are on: name 'D:', its volume label, bytes. */
+  disk?: { name: string; label: string; total: number; free: number } | null
   warnings: string[]
   worktrees: WtRow[]
 }
