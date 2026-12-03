@@ -38,6 +38,8 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
 - `/worktrees` opens the pane and refreshes if the data is older than a minute.
 - The tiles at the top (Need you, In review, Can go, and the total) filter the list; the search box
   matches branch, worktree name, PR number or title and session titles. Click a group header to fold it.
+  The total tile also sets the worktrees' size against their drive:
+  `All worktrees · 186 GB of 1.8 TB · D: Data · 412 GB free`.
 - Each worktree is one line: a status dot (its label shows on hover; a legend above the list names the
   colors), branch, `+ins -del` since the branch-off from the base, last activity, disk size and the next
   step as a symbol and count (`✎ 2` commit, `↑ 3` push, `↓ 1` pull, `⟲ 140` rebase, `⇄ PR` open a PR,

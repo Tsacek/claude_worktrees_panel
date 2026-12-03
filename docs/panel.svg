@@ -25,7 +25,7 @@
 
   <!-- tiles -->
   <rect x="24" y="98" width="832" height="34" rx="6" fill="#2A2A27" stroke="#6A6A64"/>
-  <text x="38" y="120"><tspan class="b">10</tspan><tspan class="dim"> worktrees · 186 GB</tspan></text>
+  <text x="38" y="120"><tspan class="b">10</tspan><tspan class="dim">  All worktrees · 186 GB of 1.8 TB · D: Data · 412 GB free</tspan></text>
   <rect x="24" y="140" width="272" height="40" rx="6" fill="#EF9F2726" stroke="#EF9F2766"/>
   <text x="40" y="165"><tspan fill="#EF9F27">⚑ </tspan><tspan class="b" style="font-size:16px">3</tspan><tspan class="dim">  Need you</tspan></text>
   <rect x="304" y="140" width="272" height="40" rx="6" fill="#378ADD26" stroke="#378ADD66"/>
