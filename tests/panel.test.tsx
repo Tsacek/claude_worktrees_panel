@@ -209,9 +209,10 @@ test('the filter chips show one group', async ($, on) => {
 })
 
 test('sizes show on rows, groups and the cleanup bar', async ($, on) => {
-  seed(on, { sizes: SIZES })
+  seed(on, { snap: { ...SNAP, disk: { name: 'D:', label: 'Data', total: 2 * 2 ** 40, free: 500 * 2 ** 30 } }, sizes: SIZES })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
+  expect(await ui.find({ type: 'Text', text: /All worktrees · 40 GB of 2\.0 TB · D: Data · 500 GB free/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^Done, can remove$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /1 · 40 GB/ })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'rm-done' })).toBeTruthy()
