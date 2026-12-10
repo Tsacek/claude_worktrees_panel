@@ -142,14 +142,15 @@ test('worktrees are grouped, with the done group folded, on every surface', asyn
     const ui = await $.ui.mount({ ...PANE, surface })
 
     // Uncommitted changes and a waiting session put the PR worktree under NEEDS YOU.
-    expect(await ui.find({ type: 'Text', text: /^Needs you$/ })).toBeTruthy()
-    // A status dot on desktop, its label as the tooltip; text on the terminal.
-    expect(await ui.find({ type: 'Text', text: /draft #812/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /commit 2 files/ })).toBeTruthy()
-    if (surface !== 'terminal') expect((await ui.find({ type: 'Text', text: /^✎ 2$/ }))?.text).toBe('✎ 2')
-    expect(await ui.find({ type: 'Text', text: /^Done, can remove$/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /merged #/ })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /^Needs You$/ })).toBeTruthy()
+    // The status in words on every surface; the step as a text button, its sentence on hover.
+    expect(await ui.find({ type: 'Text', text: /^Draft PR #812$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^Commit 2 Files$/ })).toBeTruthy()
+    if (surface !== 'terminal') expect(await ui.find({ type: 'Text', text: /commit 2 files · click to/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^Ready to Remove$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^Merged/ })).toBeFalsy()
     expect(await ui.find({ type: 'Button', key: 'filter:needs' })).toBeTruthy()
+    expect(await ui.find({ type: 'Select', key: 'sort' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /PR query failed/ })).toBeTruthy()
     await ui.unmount()
   }
@@ -160,10 +161,11 @@ test('unfolding the done group shows the removable worktree with a pick box', as
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
   await ui.press({ key: 'fold:done' })
-  expect(await ui.find({ type: 'Text', text: /merged #/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /safe to remove/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Merged$/ })).toBeTruthy()
+  // Its pick box is the step: no step button beside it.
   expect(await ui.find({ type: 'Button', key: `pick:${MERGED_PATH}` })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /Done, can remove: Merged PR/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: `step:${MERGED_PATH}` })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /Ready to Remove: Merged PR/ })).toBeTruthy()
   // Uncommitted changes and a recent session: no pick box.
   expect(await ui.find({ type: 'Button', key: `pick:${PR_PATH}` })).toBeFalsy()
   await ui.unmount()
@@ -183,7 +185,7 @@ test('a detached worktree with nothing unique can be removed, and says why', asy
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'fold:done' })
   expect(await ui.find({ type: 'Button', key: `pick:${DETACHED_PATH}` })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /nothing unique: safe to remove/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Detached, nothing unique$/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -277,14 +279,14 @@ for (const [provider, url] of [
   })
 }
 
-test('a safe-to-remove hint picks the worktree', async ($, on) => {
-  seed(on)
+test('a ready worktree is picked with its box', async ($, on) => {
+  seed(on, { sizes: SIZES })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
   await ui.press({ key: 'fold:done' })
   expect(await ui.find({ type: 'Button', key: 'remove' })).toBeFalsy()
-  await ui.press({ key: `step:${MERGED_PATH}` })
-  expect(await ui.find({ type: 'Button', key: 'remove' })).toBeTruthy()
+  await ui.press({ key: `pick:${MERGED_PATH}` })
+  expect((await ui.find({ type: 'Button', key: 'remove' }))?.text).toBe('Remove 1 Selected · 40 GB…')
   await ui.unmount()
 })
 
@@ -324,7 +326,7 @@ test('the sort orders each group, and is kept', async ($, on) => {
     ['size', ['x/abe', 'x/cara', 'x/bob']],
     ['name', ['x/abe', 'x/bob', 'x/cara']],
   ] as const) {
-    await ui.press({ key: `sort:${key}` })
+    await ui.select({ key: 'sort', value: key })
     expect(await order()).toEqual([...want])
   }
   expect((stored.get('prefs') as { sort?: string }).sort).toBe('name')
@@ -336,8 +338,8 @@ test('the search narrows the list and ignores folding', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
   await ui.input({ key: 'search', text: 'exportformat' })
-  expect(await ui.find({ type: 'Text', text: /merged #/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /draft #812/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /^Merged$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Draft PR #812/ })).toBeFalsy()
   await ui.input({ key: 'search', text: 'nothing-like-this' })
   expect(await ui.find({ type: 'Text', text: /Nothing matches/ })).toBeTruthy()
   await ui.unmount()
@@ -348,8 +350,8 @@ test('the filter chips show one group', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
   await ui.press({ key: 'filter:done' })
-  expect(await ui.find({ type: 'Text', text: /merged #/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /^Needs you$/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /^Merged$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Needs You$/ })).toBeFalsy()
   await ui.unmount()
 })
 
@@ -357,11 +359,12 @@ test('sizes show on rows, groups and the cleanup bar', async ($, on) => {
   seed(on, { snap: { ...SNAP, disk: { name: 'D:', label: 'Data', total: 2 * 2 ** 40, free: 500 * 2 ** 30 } }, sizes: SIZES })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
-  expect(await ui.find({ type: 'Text', text: /All worktrees · 40 GB of 2\.0 TB · D: Data · 500 GB free/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /^Done, can remove$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^2 worktrees use 40 GB · D: Data has 500 GB free of 2\.0 TB$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Ready to Remove$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /1 · 40 GB/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Button', key: 'rm-done' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /done, can remove 40 GB/ })).toBeTruthy()
+  // Every ready worktree can go: the header gives the size, the red button only the count.
+  expect((await ui.find({ type: 'Button', key: 'rm-done' }))?.text).toBe('Remove All 1…')
+  expect(await ui.find({ type: 'Text', text: /^● Ready to Remove 40 GB$/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -370,7 +373,7 @@ test('the widget shows actionable counts', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement: 'widget' }, surface: 'desktop' })
 
   expect((await ui.find({ type: 'Text', text: /need you/ }))?.text).toBe('1 need you')
-  expect((await ui.find({ type: 'Text', text: /can go/ }))?.text).toBe('1 can go · 40 GB')
+  expect((await ui.find({ type: 'Text', text: /ready to remove/ }))?.text).toBe('1 ready to remove · 40 GB')
   expect(await ui.find({ type: 'Button', key: 'w-done' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /2 worktrees/ })).toBeTruthy()
   await ui.unmount()
@@ -390,7 +393,7 @@ test('a running scan keeps the old list under a progress bar', async ($, on) => 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
   expect(await ui.find({ type: 'Text', text: /Showing the scan from/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /draft #812/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Draft PR #812/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -467,10 +470,10 @@ test('a partly deleted worktree reads as a leftover to remove', async ($, on) =>
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
   await ui.press({ key: 'fold:done' })
-  expect(await ui.find({ type: 'Text', text: /leftover · partly deleted/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /missing or leftover/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /leftover files: remove/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Leftover files$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Leftover files · partly deleted/ })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: `pick:${MERGED_PATH}` })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: `step:${MERGED_PATH}` })).toBeFalsy()
   await ui.unmount()
 })
 
@@ -502,7 +505,8 @@ test('build output can be cleaned in idle worktrees or from one row', async ($, 
   seed(on, { sizes: BUILD_SIZES })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
-  expect(await ui.find({ type: 'Text', text: /build output 53 GB in 2 worktrees/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Build output · 53 GB in 2 worktrees$/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Button', key: 'clean-idle' }))?.text).toBe('Delete Idle Build Output · 44 GB…')
   await ui.press({ key: 'clean-idle' })
   expect(await ui.find({ type: 'Text', text: /frees about 44 GB/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /Deletes the build output \(out\/\*\/obj\)/ })).toBeTruthy()
@@ -513,7 +517,7 @@ test('build output can be cleaned in idle worktrees or from one row', async ($, 
 
   await ui.press({ key: `row:${PR_PATH}` })
   await ui.press({ key: `clean:${PR_PATH}` })
-  expect(await ui.find({ type: 'Text', text: /Clean build output in 1 worktree/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Delete build output in 1 worktree\? It frees about/ })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'clean-go' })).toBeTruthy()
   await ui.unmount()
 })

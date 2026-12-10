@@ -2,19 +2,24 @@
 
 A Claude Code pane for git worktrees: it groups them by what needs doing, shows PR status from Azure
 DevOps or GitHub, the Claude sessions and disk use of each worktree, removes finished worktrees safely,
-and cleans build output.
+and deletes build output.
 
 ![The Worktrees pane, a mockup with made-up data](docs/panel.svg)
 
 Every git worktree of the session's repository lands in one group:
 
-- **Needs you**: uncommitted changes, unpushed commits, commits behind the remote, commits after a
+- **Needs You**: uncommitted changes, unpushed commits, commits behind the remote, commits after a
   merged PR, a detached HEAD whose commits are on no branch, or a session waiting for you
-- **In review**: an open or draft PR
-- **Pushed, no PR**: pushed without a PR
-- **Done, can remove**: merged PR, no commits, a detached HEAD whose commits are all on a branch or
+- **In Review**: an open or draft PR
+- **Pushed, No PR**: pushed without a PR
+- **Ready to Remove**: merged PR, no commits, a detached HEAD whose commits are all on a branch or
   the remote, or folder gone (folded by default)
-- **Main checkout**
+- **Main Checkout**
+
+The look follows Apple's Human Interface Guidelines as the
+[apple-design skill](https://github.com/dickwu/apple-design-skill) reads them: one bold element (the
+storage bar), standard controls for filtering and sorting, statuses in words rather than colors, each
+color with one meaning, and title-case buttons that say what they do.
 
 It also shows each worktree's disk use, removes finished worktrees safely, and can delete build output
 that a build makes again.
@@ -37,26 +42,30 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
 ## Use
 
 - `/worktrees` opens the pane and refreshes if the data is older than a minute.
-- The tiles at the top (Need you, In review, Can go, and the total) filter the list; the search box
-  matches branch, worktree name, PR number or title and session titles. Click a group header to fold it.
-  The total tile also sets the worktrees' size against their drive:
-  `All worktrees · 186 GB of 1.8 TB · D: Data · 412 GB free`.
-- **Sort**, at the end of the legend line, orders the rows within each group: Recent (the default),
-  Oldest, Largest or Name. The choice is kept for every session.
-- Each worktree is one line: a status dot (its label shows on hover; a legend above the list names the
-  colors), branch, `+ins -del` since the branch-off from the base, last activity, disk size and the next
-  step as a symbol and count (`✎ 2` commit, `↑ 3` push, `↓ 1` pull, `⟲ 140` rebase, `⇄ PR` open a PR,
-  `✓` safe to remove; the sentence shows on hover). Click the step to take it: `⇄ PR` opens the host's
-  new-PR page for the branch, `✓` picks the worktree for removal, and a step only you can take opens
-  the worktree's session, the one waiting for you first. Click a line for the details: path, counts, the
-  PR link, the sessions in that worktree (`+N archived` shows that row's archived ones) and Copy path /
-  Copy branch / Explorer / VS Code. Pointing at a line shows Session, Explorer and Copy buttons at its end.
+- Under the repository, base branch and scan time, the storage card says what the worktrees take of
+  their drive (`11 worktrees use 192 GB · D: Data has 412 GB free of 1.8 TB`), splits it by group in a
+  bar with its key, and holds the build output line.
+- The segmented control (All, Needs You, In Review, Ready, each with its count) filters the list; the
+  search box matches branch, worktree name, PR number or title and session titles. Click a group header
+  to fold it.
+- **Sort by**, a pop-up at the end of the filter's row, orders the rows within each group: Recent (the
+  default), Oldest, Largest or Name. The choice is kept for every session.
+- Each group is a card, one worktree a line: pick box, branch, status in words (`Draft PR #812`,
+  `3 unpushed`, `Merged #57`, `Folder gone`; its detail shows on hover), `+ins −del` since the
+  branch-off from the base, last activity, disk size and, when you have something to do, the step as a
+  blue text button: **Commit 2 Files**, **Push 3**, **Pull 1**, **Reply**, **Rebase**, **Create PR**,
+  **New PR** or **Create Branch** (the sentence shows on hover). **Create PR** opens the host's new-PR
+  page for the branch; every other step opens the worktree's session, the one waiting for you first.
+  A worktree ready to remove has no step: its pick box is it. Click a line for the details: path,
+  counts, the PR link, the sessions in that worktree (`+N archived` shows that row's archived ones) and
+  Copy Path / Copy Branch / Show in Explorer / Open in VS Code. Pointing at a line shows Session,
+  Explorer and Copy buttons at its end.
 - A button pressed while another action runs says so in a toast.
 - **↻ Refresh** re-reads local refs and measures again the worktrees used since their last measurement;
   **⇣ Fetch** runs `git fetch origin --prune` first and measures every size again. A progress bar shows how far a scan is; the old list stays until the
   new one arrives.
 - **The widget** (on by default; the option is at the bottom of the pane) shows `2 need you`,
-  `3 in review`, `6 can go · 41 GB` above the prompt of every session in a git repository.
+  `3 in review`, `6 ready to remove · 41 GB` above the prompt of every session in a git repository.
 - While the pane or widget is shown, it refreshes every 10 minutes in the background, leaving the list
   as it is until the new one arrives. Sessions share the result through the mod's store, so only one
   of them runs the scan.
@@ -79,8 +88,8 @@ behavior. Every key is optional:
 | Key | Without it | What it does |
 |---|---|---|
 | `base` | the remote's default branch (`origin/HEAD`) | the branch line counts and "merged" are measured against |
-| `buildDirs` | build cleaning is hidden | folders, relative to a worktree, that hold build output; `*` and `?` match within one folder name |
-| `binaryDirs` | no binaries option | built binaries, deleted only when ticked in the clean dialog |
+| `buildDirs` | the build output line is hidden | folders, relative to a worktree, that hold build output; `*` and `?` match within one folder name |
+| `binaryDirs` | no binaries option | built binaries, deleted only when ticked in the delete dialog |
 | `beforeRemove` | nothing runs | a command run from the main checkout before a worktree is removed; `{path}` is the worktree |
 | `adoTokenName` | `worktrees-panel:ado:<organization>` | the Windows Credential Manager entry holding the Azure DevOps token |
 
@@ -93,7 +102,7 @@ The host comes from the `origin` remote URL:
 
 - **Azure DevOps** (`dev.azure.com`, `*.visualstudio.com`, or their SSH forms): a personal access
   token with Code > Read, kept in Windows Credential Manager. When it is missing, refused or blocked,
-  a card at the top of the pane says how to fix it; **Store token...** opens a window that asks for
+  a card at the top of the pane says how to fix it; **Store Token…** opens a window that asks for
   the token (hidden input), checks it and saves it. It never passes through the panel.
 - **GitHub** (`github.com`): the GitHub CLI and its own sign-in (`gh auth login`); no token to store.
 - **Anything else**: no PR data. A branch reaches Done only when it has no commits beyond the base, so a
@@ -101,7 +110,7 @@ The host comes from the `origin` remote URL:
 
 ## Removing worktrees
 
-- **Remove all N...** on the Done group header, or tick worktrees and **Remove N selected...**.
+- **Remove All N…** (red) on the Ready to Remove header, or tick worktrees and **Remove N Selected…**.
   Worktrees with uncommitted changes, unpushed commits, commits after their merged PR, a session active
   in the last 15 minutes, the main checkout and the session's own worktree cannot be picked (their dim
   box says why on hover, and the details say it too).
@@ -112,11 +121,12 @@ The host comes from the `origin` remote URL:
   without following it, and runs `git worktree remove`. `--force` is used only when git refuses because
   of submodules, after the check found nothing but ignored files to lose.
 
-## Cleaning build output
+## Deleting build output
 
-With `buildDirs` in the config, the line under the disk bar shows the build output of all worktrees
-and offers **Clean N idle worktrees** (no session active in the last 15 minutes, not this session's,
-not the main checkout); a row's details offer **Clean build output** for that worktree alone. A folder
+With `buildDirs` in the config, the storage card shows the build output of all worktrees and offers
+**Delete Idle Build Output · N GB…** (worktrees with no session active in the last 15 minutes, not
+this session's, not the main checkout); a row's details offer **Delete Build Output** for that
+worktree alone. A folder
 is deleted only when git ignores it and it is no link; links inside it are unlinked first.
 
 ## How it works

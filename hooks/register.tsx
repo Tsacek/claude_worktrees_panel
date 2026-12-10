@@ -61,23 +61,23 @@ type Dollar = EngineInterface
 const GROUPS: { id: WtGroup; title: string; icon: string; color: Color; hex: string; tip: string }[] = [
   {
     id: 'needs',
-    title: 'Needs you',
+    title: 'Needs You',
     icon: '⚑',
     color: 'warning',
-    hex: '#EF9F27',
+    hex: '#FF9F0A',
     tip: 'Uncommitted changes, unpushed commits, behind the remote, commits after a merge, or a session waiting',
   },
-  { id: 'review', title: 'In review', icon: '⇄', color: 'suggestion', hex: '#378ADD', tip: 'An open or draft PR' },
-  { id: 'pushed', title: 'Pushed, no PR', icon: '↑', color: 'inactive', hex: '#888780', tip: 'On the remote without a PR' },
+  { id: 'review', title: 'In Review', icon: '⇄', color: 'merged', hex: '#5E5CE6', tip: 'An open or draft PR' },
+  { id: 'pushed', title: 'Pushed, No PR', icon: '↑', color: 'inactive', hex: '#8E8E93', tip: 'On the remote without a PR' },
   {
     id: 'done',
-    title: 'Done, can remove',
+    title: 'Ready to Remove',
     icon: '✓',
     color: 'success',
-    hex: '#1D9E75',
+    hex: '#30D158',
     tip: 'Merged PR, no commits, or the folder is gone',
   },
-  { id: 'main', title: 'Main checkout', icon: '⌂', color: 'subtle', hex: '#B4B2A9', tip: 'The repository folder itself, never removed' },
+  { id: 'main', title: 'Main Checkout', icon: '⌂', color: 'subtle', hex: '#B4B2A9', tip: 'The repository folder itself, never removed' },
 ]
 
 const PR_IMPACT = 'Without PR data the panel cannot show PRs, and merged branches never reach Done.'
@@ -152,6 +152,11 @@ const TINTS: Record<string, string> = {
   error: '#E24B4A33',
   subtle: '#8887801F',
 }
+// Neutral grouped fills, translucent so they read on light and dark themes: a card, a control's track,
+// and the selected segment or a hovered row.
+const CELL = '#8887801A'
+const TRACK = '#88878026'
+const RAISED = '#88878040'
 
 // Set once the pane or its widget has drawn in this module's life: background refresh runs only then.
 let paneSeen = false
@@ -221,52 +226,35 @@ function fmtBytes(b: number): string {
   return `${Math.max(1, Math.round(b / 2 ** 20))} MB`
 }
 
-function chip(row: WtRow): { label: string; color: Color } {
+// A row's status in words: the group header carries the color, so nothing here leans on one.
+function statusOf(row: WtRow): string {
   const s: WtStatus = row.status
+  const pr = row.pr?.id ? ` #${row.pr.id}` : ''
   switch (s) {
     case 'main':
-      return { label: 'main', color: 'subtle' }
+      return 'Main checkout'
     case 'merged':
-      return { label: `merged #${row.pr?.id ?? ''}`, color: 'success' }
+      return `Merged${pr}`
     case 'merged+':
-      return { label: `merged #${row.pr?.id ?? ''} +new`, color: 'warning' }
+      return `Merged${pr}, new commits`
     case 'pr':
-      return { label: `${row.pr?.draft ? 'draft' : 'PR'} #${row.pr?.id ?? ''}`, color: 'suggestion' }
+      return `${row.pr?.draft ? 'Draft PR' : 'PR'}${pr}`
     case 'pushed':
-      return { label: 'pushed', color: 'inactive' }
+      return 'Pushed'
     case 'ahead':
-      return { label: `${row.unpushed} unpushed`, color: 'warning' }
+      return `${row.unpushed} unpushed`
     case 'local':
-      return { label: 'never pushed', color: 'warning' }
+      return 'Never pushed'
     case 'empty':
-      return { label: 'no commits', color: 'inactive' }
+      return 'No commits'
     case 'detached':
-      return { label: 'detached', color: 'subtle' }
+      if (row.orphans === 0) return 'Detached, nothing unique'
+      return row.orphans ? `Detached, ${plural(row.orphans, 'commit')} on no branch` : 'Detached'
     case 'missing':
-      return { label: row.leftover ? 'leftover' : 'missing', color: 'error' }
+      return row.leftover ? 'Leftover files' : 'Folder gone'
     default:
-      return { label: String(s), color: 'subtle' }
+      return String(s)
   }
-}
-
-// One dot color per status, in legend order. Raw colors: the theme has too few distinct keys.
-const DOTS = [
-  { id: 'pr', label: 'PR', hex: '#378ADD' },
-  { id: 'draft', label: 'draft PR', hex: '#7F77DD' },
-  { id: 'merged', label: 'merged', hex: '#1D9E75' },
-  { id: 'merged+', label: 'commits after merge', hex: '#D4537E' },
-  { id: 'pushed', label: 'pushed', hex: '#97C459' },
-  { id: 'ahead', label: 'unpushed commits', hex: '#EF9F27' },
-  { id: 'local', label: 'never pushed', hex: '#D85A30' },
-  { id: 'empty', label: 'no commits', hex: '#B4B2A9' },
-  { id: 'detached', label: 'detached', hex: '#5F5E5A' },
-  { id: 'missing', label: 'missing or leftover', hex: '#E24B4A' },
-  { id: 'main', label: 'main checkout', hex: '#888780' },
-] as const
-
-function dotOf(row: WtRow): (typeof DOTS)[number] {
-  const id = row.status === 'pr' && row.pr?.draft ? 'draft' : row.status
-  return DOTS.find(d => d.id === id) ?? DOTS[DOTS.length - 1]!
 }
 
 function waitingSession(row: WtRow): boolean {
@@ -354,43 +342,29 @@ function notRemovable(row: WtRow, cwd: string, now: number): string {
   return ''
 }
 
-// What a press of a row's next step does: pick the worktree for removal, open the host's new-PR page,
-// open a session there to take the step in, or nothing.
-type StepAction = 'pick' | 'pr' | 'session' | ''
+// What a press of a row's next step does: open the host's new-PR page, or a session to take the step in.
+type StepAction = 'pr' | 'session'
 
-// The one thing to do next with a worktree, if any: the sentence, a symbol with a count for the row, and
-// what pressing it does.
-function nextStep(row: WtRow, keep: string): { text: string; short: string; color: Color; does: StepAction } | null {
-  if (row.main) return null
-  if (row.status === 'missing') {
-    return { text: row.leftover ? 'leftover files: remove' : 'folder gone: prune', short: '✕', color: 'success', does: 'pick' }
-  }
+// The one thing a person has to do next with a worktree, if any: the sentence, the button's words, and
+// what pressing it does. Worktrees ready to remove have none: their pick box is the step.
+function nextStep(row: WtRow): { text: string; label: string; does: StepAction } | null {
+  if (row.main || row.status === 'missing') return null
   if (row.dirtyFiles > 0) {
-    return { text: `commit ${plural(row.dirtyFiles, 'file')}`, short: `✎ ${fmtCount(row.dirtyFiles)}`, color: 'warning', does: 'session' }
+    const files = plural(row.dirtyFiles, 'file')
+    return { text: `commit ${files}`, label: `Commit ${plural(row.dirtyFiles, 'File')}`, does: 'session' }
   }
-  if (row.behindRemote > 0) {
-    return { text: `pull ${row.behindRemote}`, short: `↓ ${fmtCount(row.behindRemote)}`, color: 'warning', does: 'session' }
-  }
-  if (row.status === 'merged+') return { text: 'new commits after merge: new PR', short: '⚠ PR', color: 'warning', does: 'session' }
+  if (row.behindRemote > 0) return { text: `pull ${row.behindRemote}`, label: `Pull ${fmtCount(row.behindRemote)}`, does: 'session' }
+  if (row.status === 'merged+') return { text: 'new commits after merge: new PR', label: 'New PR', does: 'session' }
   if (row.unpushed > 0 && row.status !== 'merged') {
-    return { text: `push ${row.unpushed}`, short: `↑ ${fmtCount(row.unpushed)}`, color: 'warning', does: 'session' }
+    return { text: `push ${row.unpushed}`, label: `Push ${fmtCount(row.unpushed)}`, does: 'session' }
   }
-  if (waitingSession(row)) return { text: 'session waiting for you', short: '◷', color: 'warning', does: 'session' }
-  if (row.status === 'pushed') return { text: 'open PR', short: '⇄ PR', color: 'suggestion', does: 'pr' }
+  if (waitingSession(row)) return { text: 'session waiting for you', label: 'Reply', does: 'session' }
+  if (row.status === 'pushed') return { text: 'no PR yet: create one', label: 'Create PR', does: 'pr' }
   if (row.status === 'pr' && row.behindBase >= REBASE_HINT) {
-    return { text: `rebase: ${row.behindBase} behind`, short: `⟲ ${fmtCount(row.behindBase)}`, color: 'warning', does: 'session' }
+    return { text: `rebase: ${row.behindBase} behind`, label: 'Rebase', does: 'session' }
   }
-  if (row.status === 'merged' || row.status === 'empty') {
-    return keep
-      ? { text: `keep: ${keep}`, short: '⊘', color: 'inactive', does: '' }
-      : { text: 'safe to remove', short: '✓', color: 'success', does: 'pick' }
-  }
-  if (row.status === 'detached') {
-    if (row.orphans) {
-      return { text: `${plural(row.orphans, 'commit')} on no branch: create a branch`, short: `⊗ ${fmtCount(row.orphans)}`, color: 'warning', does: 'session' }
-    }
-    if (row.orphans === 0 && !keep) return { text: 'no branch, nothing unique: safe to remove', short: '✓', color: 'success', does: 'pick' }
-    return { text: keep ? `keep: ${keep}` : 'detached HEAD', short: '⊗', color: 'subtle', does: '' }
+  if (row.status === 'detached' && row.orphans) {
+    return { text: `${plural(row.orphans, 'commit')} on no branch: create a branch`, label: 'Create Branch', does: 'session' }
   }
   return null
 }
@@ -810,7 +784,7 @@ async function runClean($: Dollar): Promise<void> {
   if (!c || c.items.length === 0 || (await isBusy($))) return
   const repo = await $.session.repo()
   if (!repo) return
-  const what = `Cleaning build output in ${plural(c.items.length, 'worktree')}...`
+  const what = `Deleting build output in ${plural(c.items.length, 'worktree')}...`
   await update($, busyAtom, () => what)
   $.ui.toast(what)
   await update($, progressAtom, () => null)
@@ -863,10 +837,10 @@ async function runClean($: Dollar): Promise<void> {
       })
       await $.store.set(storeKey('sizes', repo.root), nextSizes)
     }
-    summary = `Cleaned build output in ${plural(done, 'worktree')}${freed ? `, about ${fmtBytes(freed)} freed` : ''}.`
+    summary = `Deleted build output in ${plural(done, 'worktree')}${freed ? `, about ${fmtBytes(freed)} freed` : ''}.`
     $.ui.toast(summary)
   } catch (err) {
-    summary = `Clean failed: ${err instanceof Error ? err.message : String(err)}`
+    summary = `Could not delete build output: ${err instanceof Error ? err.message : String(err)}`
   } finally {
     await update($, busyAtom, () => '')
     await update($, progressAtom, () => null)
@@ -931,11 +905,12 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     paneSeen = true
     const els = $.ui.resolve(e)
-    const { Box, Text, Button, Link, Progress, Input } = els
+    const { Box, Text, Button, Link, Progress, Input, Select } = els
     const Svg = 'Svg' in els ? els.Svg : undefined
     const terminal = e.surface === 'terminal'
     // Fills and hover need a surface that draws translucent color; the terminal gets plain colored text.
     const tint = (c: Color): Color | undefined => (terminal ? undefined : (TINTS[c as string] ?? TINTS.subtle))
+    const fill = (c: string): string | undefined => (terminal ? undefined : c)
     const snap = await read($, snapshotAtom)
     const busy = await read($, busyAtom)
     const sizes = await read($, sizesAtom)
@@ -969,8 +944,8 @@ export const register: Register = on => {
       return (
         <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center">
           {count('needs') > 0 ? pill('w-needs', 'needs', `${count('needs')} need you`, 'warning') : null}
-          {count('review') > 0 ? pill('w-review', 'review', `${count('review')} in review`, 'suggestion') : null}
-          {count('done') > 0 ? pill('w-done', 'done', `${count('done')} can go${withBytes(groupBytes('done'))}`, 'success') : null}
+          {count('review') > 0 ? pill('w-review', 'review', `${count('review')} in review`, 'merged') : null}
+          {count('done') > 0 ? pill('w-done', 'done', `${count('done')} ready to remove${withBytes(groupBytes('done'))}`, 'success') : null}
           {snap && count('needs') + count('review') + count('done') === 0 ? <Text color="success">All clear</Text> : null}
           {snap?.prIssue && snap.prIssue.kind !== 'partial' ? (
             <Button key="w-pr" plain onPress={() => openFiltered($, 'all')}>
@@ -1023,12 +998,12 @@ export const register: Register = on => {
           </Box>
           {prIssue.detail ? <Text dimColor>{prIssue.detail}</Text> : null}
           <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center">
-            {help.token && provider?.tokenPage ? <Link href={provider.tokenPage} label="Open token page" /> : null}
+            {help.token && provider?.tokenPage ? <Link href={provider.tokenPage} label="Open Token Page" /> : null}
             {help.signIn && provider?.home ? <Link href={provider.home} label={`Open ${provider.name}`} /> : null}
             {help.token && provider?.kind === 'ado' ? (
               <Button
                 key="pr-store"
-                label="✎ Store token..."
+                label="Store Token…"
                 onPress={async () => {
                   // Its own console window: the token is typed there and never passes through the panel.
                   const script = `${$.plugin.root}/scripts/set-pat.ps1`.replace(/\//g, '\\')
@@ -1041,7 +1016,7 @@ export const register: Register = on => {
                 }}
               />
             ) : null}
-            <Button key="pr-retry" label="↻ Retry" onPress={() => void refresh($, false)} />
+            <Button key="pr-retry" label="Retry" onPress={() => void refresh($, false)} />
             <Button key="pr-hide" plain dimColor label="Hide" onPress={() => update($, prIssueHiddenAtom, () => prIssue.kind)} />
           </Box>
         </Box>
@@ -1090,7 +1065,7 @@ export const register: Register = on => {
     }
 
     // While a scan runs the old list stays, dimmed, under a progress bar.
-    const cleaning = busy.startsWith('Cleaning')
+    const cleaning = busy.startsWith('Deleting build')
     const fetching = busy.startsWith('Fetching')
     const scanning = fetching || busy.startsWith('Refreshing')
 
@@ -1099,7 +1074,7 @@ export const register: Register = on => {
       <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
         <Input
           key="search"
-          placeholder="Search branch, PR, session title"
+          placeholder="Search branch, PR or session"
           value={view.search}
           submitLabel="↵"
           onInput={text => void setView(v => ({ ...v, search: text }))}
@@ -1114,45 +1089,46 @@ export const register: Register = on => {
       </Box>
     )
 
-    // One summary tile per filter. Only a Button takes a click, so the tile is one Button holding the
-    // number and the label; its fill carries the color, since the desktop draws a Button's text plain.
-    const tile = (f: WtFilter, value: string, label: string, color: Color) => {
-      const icon = f === 'all' ? '▦' : iconOf(f)
-      const active = view.filter === f
+    // Where the data comes from and how fresh it is, under the pane's own title.
+    const subtitle = snap ? (
+      <Text dimColor>
+        {`${snap.repo} · base ${snap.base} · updated ${agoText(snap.generatedAt, now)}`}
+        {sizing ? ` · measuring sizes${sizeProgress ? ` ${sizeProgress.value} of ${sizeProgress.max}` : '...'}` : ''}
+        {snap.prEnabled ? '' : ' · no PR data'}
+      </Text>
+    ) : null
+
+    // The filter: one segmented control, the selected segment raised.
+    const segment = (f: WtFilter, name: string, n: number) => {
+      const chosen = view.filter === f
       return (
-        <Box
-          key={`tile:${f}`}
-          flexGrow={1}
-          flexShrink={1}
-          borderStyle="round"
-          borderColor={active ? color : undefined}
-          borderDimColor={!active}
-          backgroundColor={tint(color)}
-        >
-          <Button key={`filter:${f}`} plain label={`${icon} ${value} ${label}`} onPress={() => setFilter(f)}>
-            <Text color={color}>{`${icon} `}</Text>
-            <Text size="heading" weight="semibold" color={color} tabular>
-              {value}
-            </Text>
-            <Text dimColor={!active}>{`  ${label}`}</Text>
-          </Button>
+        <Box key={`seg:${f}`} paddingX={1} backgroundColor={chosen ? fill(RAISED) : undefined}>
+          <Button key={`filter:${f}`} plain dimColor={!chosen} label={`${name} ${n}`} onPress={() => setFilter(f)} />
         </Box>
       )
     }
-    // "426 GB of 1.8 TB · D: Data · 500 GB free": the worktrees' share of their drive.
-    const disk = snap?.disk
-    const diskText = disk?.total
-      ? `${totalBytes ? ' of ' : ' · '}${fmtBytes(disk.total)} · ${disk.name}${disk.label ? ` ${disk.label}` : ''} · ${fmtBytes(disk.free)} free`
-      : ''
-    // The All tile spans the row above the three group filters.
-    const tiles = (
-      <Box flexDirection="column" gap={1}>
-        <Box flexDirection="row">{tile('all', String(rows.length), `All worktrees${withBytes(totalBytes)}${diskText}`, 'text')}</Box>
-        <Box flexDirection="row" gap={1} flexWrap="wrap">
-          {tile('needs', String(count('needs')), 'Need you', 'warning')}
-          {tile('review', String(count('review')), 'In review', 'suggestion')}
-          {tile('done', String(count('done')), `Can go${withBytes(groupBytes('done'))}`, 'success')}
+    // The order sits at the row's end as a pop-up button, as a Finder window's Sort By.
+    const controls = (
+      <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
+        <Box flexDirection="row" backgroundColor={fill(TRACK)}>
+          {segment('all', 'All', rows.length)}
+          {segment('needs', 'Needs You', count('needs'))}
+          {segment('review', 'In Review', count('review'))}
+          {segment('done', 'Ready', count('done'))}
         </Box>
+        <Box flexGrow={1} />
+        {rows.length > 0 ? (
+          <Select
+            key="sort"
+            label="Sort by"
+            options={SORTS.map(s => ({ value: s.id, label: s.label }))}
+            value={sortBy}
+            onSelect={v => {
+              const pick = SORTS.find(s => s.id === v)
+              if (pick) void setPrefs(p => ({ ...p, sort: pick.id }))
+            }}
+          />
+        ) : null}
       </Box>
     )
 
@@ -1167,33 +1143,40 @@ export const register: Register = on => {
       const room = 1000 - gap * (barGroups.length - 1)
       const rects = barGroups.map(g => {
         const w = Math.max(2, (g.bytes / totalBytes) * room)
-        const r = `<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="8" rx="3" fill="${g.hex}"/>`
+        const r = `<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="10" rx="3" fill="${g.hex}"/>`
         x += w + gap
         return r
       })
-      bar = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="8" viewBox="0 0 1000 8" preserveAspectRatio="none">${rects.join('')}</svg>`
+      bar = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="10" viewBox="0 0 1000 10" preserveAspectRatio="none">${rects.join('')}</svg>`
     }
-    const diskView = snap ? (
+    // "11 worktrees use 192 GB · D: Data has 412 GB free of 1.8 TB": the worktrees' share of their drive.
+    const disk = snap?.disk
+    const usage = totalBytes ? ` ${rows.length === 1 ? 'uses' : 'use'} ${fmtBytes(totalBytes)}` : ''
+    const diskText = disk?.total
+      ? ` · ${disk.name}${disk.label ? ` ${disk.label}` : ''} has ${fmtBytes(disk.free)} free of ${fmtBytes(disk.total)}`
+      : ''
+    // The storage card's top: the sentence, the bar (the pane's one bold element) and its key.
+    const storage = snap ? (
       <Box flexDirection="column">
+        <Text>
+          {`${plural(rows.length, 'worktree')}${usage}`}
+          <Text dimColor>{diskText}</Text>
+        </Text>
         {bar && Svg ? (
           <Svg
             source={bar}
-            height={8}
+            height={10}
             alt={barGroups.map(g => `${g.title} ${fmtBytes(g.bytes)}`).join(', ')}
           />
         ) : null}
-        <Box flexDirection="row" gap={2} flexWrap="wrap">
+        <Box flexDirection="row" columnGap={2} flexWrap="wrap">
           {barGroups.map(g => (
             <Text key={`leg:${g.id}`}>
-              <Text color={g.color}>■ </Text>
-              <Text dimColor>{`${g.title.toLowerCase()} ${fmtBytes(g.bytes)}`}</Text>
+              <Text color={g.hex}>● </Text>
+              <Text dimColor>{g.title}</Text>
+              <Text dimColor tabular>{` ${fmtBytes(g.bytes)}`}</Text>
             </Text>
           ))}
-          <Text dimColor>
-            {`updated ${agoText(snap.generatedAt, now)}`}
-            {sizing ? ` · measuring sizes${sizeProgress ? ` ${sizeProgress.value} of ${sizeProgress.max}` : '...'}` : ''}
-            {snap.prEnabled ? '' : ' · no PR data'}
-          </Text>
         </Box>
       </Box>
     ) : (
@@ -1206,10 +1189,10 @@ export const register: Register = on => {
           <Button
             key="remove"
             variant="primary"
-            label={`✕ Remove ${selected.length} selected${withBytes(bytesOf(selected))}...`}
+            label={`Remove ${selected.length} Selected${withBytes(bytesOf(selected))}…`}
             onPress={() => void openConfirm($, false)}
           />
-          <Button key="pick-none" label="☐ Clear selection" onPress={() => update($, selectedAtom, () => [])} />
+          <Button key="pick-none" label="Clear Selection" onPress={() => update($, selectedAtom, () => [])} />
         </Box>
       ) : null
 
@@ -1240,7 +1223,7 @@ export const register: Register = on => {
         return (
           <Box flexDirection="column">
             <Text>{clean.result}</Text>
-            <Button key="clean-ok" plain dimColor label="✕ dismiss" onPress={() => update($, cleanAtom, () => null)} />
+            <Button key="clean-ok" plain dimColor label="Dismiss" onPress={() => update($, cleanAtom, () => null)} />
           </Box>
         )
       }
@@ -1252,9 +1235,9 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column" gap={1} borderStyle="round" borderColor="suggestion" paddingX={1}>
           <Text weight="semibold">
-            {`Clean build output in ${plural(clean.items.length, 'worktree')} · frees about ${fmtBytes(
+            {`Delete build output in ${plural(clean.items.length, 'worktree')}? It frees about ${fmtBytes(
               objSum + (clean.includeBin ? binSum : 0),
-            )}?`}
+            )}.`}
           </Text>
           <Box flexDirection="column">
             {clean.items.map(i => (
@@ -1283,8 +1266,8 @@ export const register: Register = on => {
             />
           ) : null}
           <Box flexDirection="row" gap={1}>
-            <Button key="clean-go" variant="primary" label={`⌫ Clean ${clean.items.length}`} onPress={() => void runClean($)} />
-            <Button key="clean-cancel" label="↩ Cancel" onPress={() => update($, cleanAtom, () => null)} />
+            <Button key="clean-go" variant="primary" label="Delete Build Output" onPress={() => void runClean($)} />
+            <Button key="clean-cancel" label="Cancel" onPress={() => update($, cleanAtom, () => null)} />
           </Box>
         </Box>
       )
@@ -1298,11 +1281,16 @@ export const register: Register = on => {
       buildTotal > 0 ? (
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
-            <Text dimColor>{`⌫ build output ${fmtBytes(buildTotal)} in ${plural(cleanable.length, 'worktree')}`}</Text>
+            <Box flexGrow={1} flexShrink={1}>
+              <Text>
+                Build output
+                <Text dimColor>{` · ${fmtBytes(buildTotal)} in ${plural(cleanable.length, 'worktree')}`}</Text>
+              </Text>
+            </Box>
             {idleCleanable.length > 0 && !(clean && clean.origin === 'all') ? (
               <Button
                 key="clean-idle"
-                label={`⌫ Clean ${plural(idleCleanable.length, 'idle worktree')} · ${fmtBytes(idleObj)}...`}
+                label={`Delete Idle Build Output · ${fmtBytes(idleObj)}…`}
                 onPress={() => openClean('all', idleCleanable)}
               />
             ) : null}
@@ -1362,11 +1350,11 @@ export const register: Register = on => {
             <Button
               key="do-remove"
               variant="primary"
-              label={`✕ Remove ${confirm.items.filter(i => i.ok).length}`}
+              label={`Remove ${confirm.items.filter(i => i.ok).length}`}
               onPress={() => void confirmRemoval($)}
             />
           ) : null}
-          <Button key="cancel-remove" label="↩ Cancel" onPress={() => update($, confirmAtom, () => null)} />
+          <Button key="cancel-remove" label="Cancel" onPress={() => update($, confirmAtom, () => null)} />
         </Box>
       </Box>
     ) : null
@@ -1415,24 +1403,24 @@ export const register: Register = on => {
             </Box>
           ) : null}
           <Box flexDirection="row" gap={1} flexWrap="wrap">
-            <Button key={`copy:${row.path}`} label="⧉ Copy path" onPress={pe => copy(row.path, pe.surface)} />
+            <Button key={`copy:${row.path}`} label="Copy Path" onPress={pe => copy(row.path, pe.surface)} />
             {row.branch ? (
-              <Button key={`copyb:${row.path}`} label="⧉ Copy branch" onPress={pe => copy(row.branch, pe.surface)} />
+              <Button key={`copyb:${row.path}`} label="Copy Branch" onPress={pe => copy(row.branch, pe.surface)} />
             ) : null}
             {row.status !== 'missing' ? (
-              <Button key={`open:${row.path}`} label="▤ Explorer" onPress={() => openFolder(row.path)} />
+              <Button key={`open:${row.path}`} label="Show in Explorer" onPress={() => openFolder(row.path)} />
             ) : null}
             {row.status !== 'missing' ? (
               <Button
                 key={`code:${row.path}`}
-                label="‹› VS Code"
+                label="Open in VS Code"
                 onPress={() => void $.process.run(['cmd.exe', '/c', 'code', row.path])}
               />
             ) : null}
             {row.status !== 'missing' && !row.main && buildOf(sizes, row.path).obj + buildOf(sizes, row.path).bin > 0 ? (
               <Button
                 key={`clean:${row.path}`}
-                label={`⌫ Clean build output · ${fmtBytes(buildOf(sizes, row.path).obj)}...`}
+                label={`Delete Build Output · ${fmtBytes(buildOf(sizes, row.path).obj)}…`}
                 onPress={() => openClean(row.path, [row])}
               />
             ) : null}
@@ -1443,11 +1431,11 @@ export const register: Register = on => {
     }
 
     const rowView = (row: WtRow, g: (typeof GROUPS)[number]) => {
-      const c = chip(row)
+      const status = statusOf(row)
       const keep = notRemovable(row, cwd, now)
       const isPicked = selected.includes(row.path)
       const isOpen = view.expanded.includes(row.path)
-      const step = nextStep(row, keep)
+      const step = nextStep(row)
       const bytes = row.main ? 0 : sizeOf(sizes, row.path)
       const latest = row.sessions.filter(s => !s.archived).sort((a, b) => b.lastActivity - a.lastActivity)[0]
       const toggle = () =>
@@ -1457,32 +1445,29 @@ export const register: Register = on => {
         }))
       const togglePick = () =>
         update($, selectedAtom, sel => (sel.includes(row.path) ? sel.filter(p => p !== row.path) : [...sel, row.path]))
-      // The hint does its step where the panel can; a step only a person can take opens a session to take
-      // it in, the one waiting for you first.
+      // The step does itself where the panel can; a step only a person can take opens a session to take it
+      // in, the one waiting for you first. Without one the words stay, dim.
       const target = row.sessions.find(s => s.waiting && !s.archived) ?? latest
       const prUrl = step?.does === 'pr' ? newPrUrl(snap?.provider, snap?.base ?? '', row.branch) : ''
-      const act =
-        step?.does === 'pick' && !keep
-          ? { tip: isPicked ? 'unpick' : 'pick for removal', run: togglePick }
-          : prUrl
-            ? { tip: 'open the PR page', run: () => shellOpen($, prUrl, 'link') }
-            : step?.does === 'session' && target
-              ? { tip: `open session: ${clip(target.title || '(untitled)', 40)}`, run: () => openSession(target.id) }
-              : null
-      const hint = (label: string, color: Color, props: { tabular?: boolean; wrap?: 'truncate-end' }) => {
-        const text = (
-          <Text color={color} {...props}>
-            {label}
-          </Text>
-        )
-        return act ? (
+      const act = prUrl
+        ? { tip: 'open the PR page', run: () => shellOpen($, prUrl, 'link') }
+        : step?.does === 'session' && target
+          ? { tip: `open session: ${clip(target.title || '(untitled)', 40)}`, run: () => openSession(target.id) }
+          : null
+      // The step as a text button in the accent color: blue means "press to act", and nothing else here.
+      const stepView = step ? (
+        act ? (
           <Button key={`step:${row.path}`} plain onPress={() => void act.run()}>
-            {text}
+            <Text color={scanning ? 'inactive' : 'suggestion'} weight="medium" wrap="truncate-end">
+              {step.label}
+            </Text>
           </Button>
         ) : (
-          text
+          <Text dimColor wrap="truncate-end">
+            {step.label}
+          </Text>
         )
-      }
+      ) : null
       return (
         <Box key={`wt:${row.path}`} flexDirection="column">
           <Box
@@ -1490,35 +1475,20 @@ export const register: Register = on => {
             flexDirection="row"
             gap={1}
             alignItems="center"
-            backgroundColor={terminal ? undefined : `${g.hex}${isOpen ? '33' : '14'}`}
-            hover={terminal ? undefined : { backgroundColor: `${g.hex}33` }}
+            backgroundColor={isOpen ? fill(RAISED) : undefined}
+            hover={terminal ? undefined : { backgroundColor: RAISED }}
           >
-            {terminal ? <Text color={scanning ? 'inactive' : g.color}>▍</Text> : null}
+            {/* The terminal has no cards: a bar in the group's color keeps its rows together. */}
+            {terminal ? <Text color={scanning ? 'inactive' : g.hex}>▍</Text> : null}
             {keep ? (
-              // A dim box saying why, where the pointer can ask; the terminal's details say it.
-              terminal || row.main ? null : (
-                withTip(`nopick:${row.path}`, `Cannot be removed: ${keep}`, <Text dimColor>{box(false)}</Text>, 'left')
-              )
+              // A dim box saying why, where the pointer can ask; the details say it too.
+              row.main ? null : withTip(`nopick:${row.path}`, `Cannot be removed: ${keep}`, <Text dimColor>{box(false)}</Text>, 'left')
             ) : (
               <Button key={`pick:${row.path}`} plain onPress={togglePick}>
-                <Text color={isPicked ? 'success' : 'inactive'}>{box(isPicked)}</Text>
+                <Text color={isPicked ? 'suggestion' : 'inactive'}>{box(isPicked)}</Text>
               </Button>
             )}
             <Button key={`chev:${row.path}`} plain dimColor label={isOpen ? '▾' : '▸'} onPress={toggle} />
-            {terminal ? (
-              <Box flexShrink={0}>
-                <Text color={scanning ? 'inactive' : c.color} weight="semibold">
-                  {c.label}
-                </Text>
-              </Box>
-            ) : (
-              withTip(
-                `st:${row.path}`,
-                `${c.label}${row.detail ? ` · ${clip(row.detail, 60)}` : ''}`,
-                <Text color={scanning ? '#B4B2A9' : dotOf(row).hex}>●</Text>,
-                'left',
-              )
-            )}
             {/* The branch area takes what the fixed columns leave (width 0, then grows), so nothing to its
                 right moves; on hover the buttons show at its end and only the branch name is cut. */}
             {/* No overflow clip here: it would cut the buttons' tooltips, drawn above the row. */}
@@ -1556,13 +1526,24 @@ export const register: Register = on => {
                 </Box>
               )}
             </Box>
-            {/* Fixed-width, right-aligned columns: the numbers line up from row to row. */}
+            {/* The status in words, its detail on hover; it gives way before the branch name does. */}
+            <Box width={22} flexShrink={1} minWidth={0}>
+              {withTip(
+                `st:${row.path}`,
+                `${status}${row.detail ? ` · ${clip(row.detail, 60)}` : ''}`,
+                <Text dimColor wrap="truncate-end">
+                  {status}
+                </Text>,
+                'left',
+              )}
+            </Box>
+            {/* Fixed-width, right-aligned columns: the numbers line up from row to row. Line counts stay
+                neutral: green and red already mean ready and destructive. */}
             <Box flexShrink={0} flexDirection="row" gap={1}>
               <Box width={13} flexShrink={0} justifyContent="flex-end">
                 {row.commits > 0 ? (
-                  <Text tabular wrap="truncate-end">
-                    <Text color={scanning ? 'inactive' : 'success'}>{`+${fmtCount(row.ins)}`}</Text>
-                    <Text color={scanning ? 'inactive' : 'error'}>{` -${fmtCount(row.del)}`}</Text>
+                  <Text dimColor tabular wrap="truncate-end">
+                    {`+${fmtCount(row.ins)}  −${fmtCount(row.del)}`}
                   </Text>
                 ) : null}
               </Box>
@@ -1582,18 +1563,10 @@ export const register: Register = on => {
                 <Text color="warning" wrap="truncate-end">
                   {busy.startsWith('Removing') ? '⧗ removing…' : '⧗ checking…'}
                 </Text>
-              ) : terminal ? (
-                step ? (
-                  hint(step.text, scanning ? 'inactive' : step.color, { wrap: 'truncate-end' })
-                ) : null
               ) : (
-                <Box width={7} flexShrink={0} justifyContent="flex-end">
-                  {step
-                    ? withTip(
-                        `hint:${row.path}`,
-                        act ? `${step.text} · click to ${act.tip}` : step.text,
-                        hint(step.short, scanning ? 'inactive' : step.color, { tabular: true }),
-                      )
+                <Box width={15} flexShrink={0} justifyContent="flex-end">
+                  {step && stepView
+                    ? withTip(`hint:${row.path}`, act ? `${step.text} · click to ${act.tip}` : step.text, stepView)
                     : null}
                 </Box>
               )}
@@ -1616,7 +1589,7 @@ export const register: Register = on => {
           {notice ? (
             <Box flexDirection="column">
               <Text>{notice}</Text>
-              <Button key="notice-ok" plain dimColor label="✕ dismiss" onPress={() => update($, noticeAtom, () => '')} />
+              <Button key="notice-ok" plain dimColor label="Dismiss" onPress={() => update($, noticeAtom, () => '')} />
             </Box>
           ) : null}
           {confirmView ?? selectionBar}
@@ -1632,7 +1605,7 @@ export const register: Register = on => {
       return (
         <Box key={`grp:${g.id}`} flexDirection="column">
           <Box flexDirection="row" gap={1} alignItems="center">
-            {withTip(`grp:${g.id}`, `${g.title}: ${g.tip}`, <Text color={scanning ? 'inactive' : g.color}>{g.icon}</Text>, 'left')}
+            {withTip(`grp:${g.id}`, `${g.title}: ${g.tip}`, <Text color={scanning ? 'inactive' : g.hex}>●</Text>, 'left')}
             <Button
               key={`fold:${g.id}`}
               plain
@@ -1649,25 +1622,36 @@ export const register: Register = on => {
             <Box flexGrow={1}>
               <Text dimColor>{`${list.length}${sizeText}${folded ? '  · folded' : ''}`}</Text>
             </Box>
-            {g.id === 'done' && removableDone.length > 0 && !confirm ? (
-              <Button
-                key="rm-done"
-                label={
-                  removing
+            {g.id === 'done' && removableDone.length > 0 && !confirm
+              ? (() => {
+                  // Red: it deletes. The header already gives the group's size, so "all" needs no bytes.
+                  const all = removableDone.length === list.length
+                  const label = removing
                     ? `⧗ ${busy.startsWith('Removing') ? 'Removing' : 'Checking'}…`
-                    : `✕ Remove ${removableDone.length === list.length ? 'all ' : ''}${removableDone.length}${withBytes(
-                        bytesOf(removableDone.map(r => r.path)),
-                      )}...`
-                }
-                onPress={async () => {
-                  await update($, selectedAtom, () => removableDone.map(r => r.path))
-                  await openConfirm($, false)
-                }}
-              />
-            ) : null}
+                    : all
+                      ? `Remove All ${removableDone.length}…`
+                      : `Remove ${removableDone.length}${withBytes(bytesOf(removableDone.map(r => r.path)))}…`
+                  return (
+                    <Button
+                      key="rm-done"
+                      label={label}
+                      onPress={async () => {
+                        await update($, selectedAtom, () => removableDone.map(r => r.path))
+                        await openConfirm($, false)
+                      }}
+                    >
+                      <Text color={removing ? 'warning' : 'error'}>{label}</Text>
+                    </Button>
+                  )
+                })()
+              : null}
           </Box>
           {g.id === 'done' && removalPanel ? ((panelInGroup = true), removalPanel) : null}
-          {folded ? null : <Box flexDirection="column">{list.map(r => rowView(r, g))}</Box>}
+          {folded ? null : (
+            <Box flexDirection="column" backgroundColor={fill(CELL)}>
+              {list.map(r => rowView(r, g))}
+            </Box>
+          )}
         </Box>
       )
     })
@@ -1679,22 +1663,22 @@ export const register: Register = on => {
           key="opt-archived"
           plain
           dimColor
-          label={`${box(prefs.showArchived)} archived sessions`}
+          label={`${box(prefs.showArchived)} Show archived sessions`}
           onPress={() => setPrefs(p => ({ ...p, showArchived: !p.showArchived }))}
         />
         <Button
           key="opt-autoopen"
           plain
           dimColor
-          label={`${box(prefs.autoOpen)} widget in every session`}
+          label={`${box(prefs.autoOpen)} Show the widget in every session`}
           onPress={() => setPrefs(p => ({ ...p, autoOpen: !p.autoOpen }))}
         />
-        {snap ? <Text dimColor>{`base ${snap.base} · ${snap.repo}`}</Text> : null}
       </Box>
     )
 
     return (
       <Box flexDirection="column" gap={1}>
+        {subtitle}
         {toolbar}
         {scanning ? (
           <Box flexDirection="column">
@@ -1703,36 +1687,12 @@ export const register: Register = on => {
           </Box>
         ) : null}
         {prCard}
-        {tiles}
-        {diskView}
-        {buildLine}
-        {rows.length === 0 ? null : (
-          // The dot legend (not on the terminal, which writes the status out) and, at the row's end, the order.
-          <Box flexDirection="row" columnGap={2} flexWrap="wrap" alignItems="center">
-            <Box flexDirection="row" columnGap={2} flexWrap="wrap" flexGrow={1}>
-              {terminal
-                ? null
-                : DOTS.filter(d => rows.some(r => dotOf(r).id === d.id)).map(d => (
-                    <Text key={`dot:${d.id}`}>
-                      <Text color={d.hex}>● </Text>
-                      <Text dimColor>{d.label}</Text>
-                    </Text>
-                  ))}
-            </Box>
-            <Box flexDirection="row" gap={1} alignItems="center">
-              <Text dimColor>Sort</Text>
-              {SORTS.map(s => (
-                <Button
-                  key={`sort:${s.id}`}
-                  plain
-                  dimColor={s.id !== sortBy}
-                  label={`${s.id === sortBy ? '◉' : '○'} ${s.label}`}
-                  onPress={() => setPrefs(p => ({ ...p, sort: s.id }))}
-                />
-              ))}
-            </Box>
-          </Box>
-        )}
+        {/* Storage, grouped in one card: the worktrees' share of the drive, then their build output. */}
+        <Box flexDirection="column" gap={1} paddingX={1} backgroundColor={fill(CELL)}>
+          {storage}
+          {buildLine}
+        </Box>
+        {controls}
         {error && !removalError ? <Text color="error">{error}</Text> : null}
         {snap ? snap.warnings.map(w => <Text color="warning">{w}</Text>) : null}
         {panelInGroup ? null : removalPanel}
