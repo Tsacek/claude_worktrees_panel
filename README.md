@@ -113,7 +113,7 @@ The host comes from the `origin` remote URL:
 - **Remove All N…** (red) on the Ready to Remove header, or tick worktrees and **Remove N Selected…**.
   Worktrees with uncommitted changes, unpushed commits, commits after their merged PR, a session active
   in the last 15 minutes, the main checkout and the session's own worktree cannot be picked (their dim
-  box says why on hover, and the details say it too).
+  box says why on hover or a press, and the details say it too).
 - The dialog first checks each worktree with `scripts/remove-worktrees.ps1 -DryRun` and lists what will
   be removed or skipped, with the space it frees. Options: delete the local branches, discard edits
   inside submodules, archive their sessions.

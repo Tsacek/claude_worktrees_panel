@@ -236,9 +236,32 @@ test('+N archived shows the archived sessions of that row alone', async ($, on) 
 
 test('a row that cannot be removed says why on its dim pick box', async ($, on) => {
   seed(on)
+  const toasts: string[] = []
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Button', key: `pick:${PR_PATH}` })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: /Cannot be removed: (uncommitted changes|session active)/ })).toBeTruthy()
+  // A press says it too, and nothing is picked.
+  await ui.press({ key: `nopick:${PR_PATH}` })
+  expect(toasts[0]).toMatch(/^Cannot be removed: (uncommitted changes|session active)$/)
+  expect(await ui.find({ type: 'Button', key: 'remove' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('line counts stay short', async ($, on) => {
+  const row = { ...SNAP.worktrees[1]!, commits: 3 }
+  const worktrees = [
+    { ...row, ins: 8_781_300, del: 3_140 },
+    { ...row, path: `${row.path}2`, ins: 133_049, del: 999_600 },
+  ]
+  seed(on, { snap: { ...SNAP, worktrees } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'fold:done' })
+  expect(await ui.find({ type: 'Text', text: /^\+8\.8M  −3\.1k$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^\+133k  −1\.0M$/ })).toBeTruthy()
   await ui.unmount()
 })
 

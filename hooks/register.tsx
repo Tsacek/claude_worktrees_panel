@@ -215,8 +215,12 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }
 
+// 950, 3.6k, 133k, 8.8M: at most four characters past the sign.
 function fmtCount(n: number): string {
-  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
+  if (n < 1000) return String(n)
+  if (n < 9950) return `${(n / 1000).toFixed(1)}k`
+  const k = Math.round(n / 1000)
+  return k < 1000 ? `${k}k` : `${(n / 1e6).toFixed(1)}M`
 }
 
 function fmtBytes(b: number): string {
@@ -1034,17 +1038,19 @@ export const register: Register = on => {
     const openSession = (id: string) => shellOpen($, `claude://claude.ai/epitaxy/${id}`, 'link')
     const openFolder = (path: string) => shellOpen($, path, 'folder')
     // A tooltip: shown above the control while the pointer is on it. Dark on light text reads on any theme.
+    // A control that may shrink (shrink) lets a truncating Text in it cut its words instead of running on.
     const withTip = (
       key: string,
       tip: string,
       control: ReturnType<typeof Button> | ReturnType<typeof Text>,
       side: 'left' | 'right' = 'right',
+      shrink = false,
     ) =>
       // The terminal has no pointer hover: the control alone.
       terminal ? (
         control
       ) : (
-      <Box key={`tip:${key}`} position="relative" flexShrink={0}>
+      <Box key={`tip:${key}`} position="relative" flexShrink={shrink ? 1 : 0} minWidth={shrink ? 0 : undefined}>
         {control}
         <Box
           position="absolute"
@@ -1069,17 +1075,20 @@ export const register: Register = on => {
     const fetching = busy.startsWith('Fetching')
     const scanning = fetching || busy.startsWith('Refreshing')
 
-    // The search filters as you type; the field keeps its own width, so the scan buttons share its row.
+    // The search filters as you type and takes the row's room; the scan buttons sit at its end. The
+    // placeholder stays one word: a narrow field cuts a longer one.
     const toolbar = (
       <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
-        <Input
-          key="search"
-          placeholder="Search branch, PR or session"
-          value={view.search}
-          submitLabel="↵"
-          onInput={text => void setView(v => ({ ...v, search: text }))}
-          onSubmit={text => void setView(v => ({ ...v, search: text }))}
-        />
+        <Box flexGrow={1} flexShrink={1}>
+          <Input
+            key="search"
+            placeholder="Search"
+            value={view.search}
+            submitLabel="↵"
+            onInput={text => void setView(v => ({ ...v, search: text }))}
+            onSubmit={text => void setView(v => ({ ...v, search: text }))}
+          />
+        </Box>
         <Button
           key="refresh"
           label={scanning && !fetching ? '↻ Refreshing…' : '↻ Refresh'}
@@ -1481,8 +1490,19 @@ export const register: Register = on => {
             {/* The terminal has no cards: a bar in the group's color keeps its rows together. */}
             {terminal ? <Text color={scanning ? 'inactive' : g.hex}>▍</Text> : null}
             {keep ? (
-              // A dim box saying why, where the pointer can ask; the details say it too.
-              row.main ? null : withTip(`nopick:${row.path}`, `Cannot be removed: ${keep}`, <Text dimColor>{box(false)}</Text>, 'left')
+              // A dim box, a Button like the live one so the rows line up: it says why on hover and on a press.
+              withTip(
+                `nopick:${row.path}`,
+                `Cannot be removed: ${keep}`,
+                <Button
+                  key={`nopick:${row.path}`}
+                  plain
+                  dimColor
+                  label={box(false)}
+                  onPress={() => $.ui.toast(`Cannot be removed: ${keep}`)}
+                />,
+                'left',
+              )
             ) : (
               <Button key={`pick:${row.path}`} plain onPress={togglePick}>
                 <Text color={isPicked ? 'suggestion' : 'inactive'}>{box(isPicked)}</Text>
@@ -1535,6 +1555,7 @@ export const register: Register = on => {
                   {status}
                 </Text>,
                 'left',
+                true,
               )}
             </Box>
             {/* Fixed-width, right-aligned columns: the numbers line up from row to row. Line counts stay
@@ -1547,7 +1568,7 @@ export const register: Register = on => {
                   </Text>
                 ) : null}
               </Box>
-              <Box width={4} flexShrink={0} justifyContent="flex-end">
+              <Box width={5} flexShrink={0} justifyContent="flex-end">
                 <Text dimColor tabular wrap="truncate-end">
                   {ago(activity(row), now)}
                 </Text>
