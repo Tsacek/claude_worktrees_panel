@@ -101,6 +101,8 @@ export type WtPrefs = {
   autoOpen: boolean
   /** Unset in prefs stored before it: 'recent'. */
   sort?: WtSort
+  /** The desktop drawing's light or dark mode; unset, 'auto': the app's, as its images see it. */
+  colors?: 'auto' | 'light' | 'dark'
 }
 
 /** Groups the pane sorts worktrees into, in drawing order. */

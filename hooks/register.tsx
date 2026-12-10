@@ -1,6 +1,25 @@
 import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register } from 'claude-code'
 
+import {
+  boxArt,
+  BUILD_H,
+  buildArt,
+  capArt,
+  CELL_PX,
+  groupArt,
+  HEAD_H,
+  headerArt,
+  pillArt,
+  PICK_W,
+  rowArt,
+  segmentArt,
+  stepArt,
+  storageArt,
+  type Scheme,
+  type Tone,
+} from './art'
+
 import type {
   WtBranchAction,
   WtCheck,
@@ -882,6 +901,7 @@ export const register: Register = on => {
         showArchived: typeof prefs.showArchived === 'boolean' ? prefs.showArchived : p.showArchived,
         autoOpen: typeof prefs.autoOpen === 'boolean' ? prefs.autoOpen : p.autoOpen,
         sort: SORTS.some(s => s.id === prefs.sort) ? prefs.sort : p.sort,
+        colors: prefs.colors === 'light' || prefs.colors === 'dark' ? prefs.colors : p.colors,
       }))
     }
     await loadShared($)
@@ -915,6 +935,12 @@ export const register: Register = on => {
     // Fills and hover need a surface that draws translucent color; the terminal gets plain colored text.
     const tint = (c: Color): Color | undefined => (terminal ? undefined : (TINTS[c as string] ?? TINTS.subtle))
     const fill = (c: string): string | undefined => (terminal ? undefined : c)
+    // The desktop app draws the pane as SVG strips (art.ts). Elsewhere a Button around a picture draws its
+    // label alone, so the other surfaces keep the plain elements.
+    const art = e.surface === 'desktop' && !!Svg
+    const W = Math.max(360, Math.round(e.props.bodyColumns * CELL_PX))
+    const pic = (source: string, alt: string, width?: number) =>
+      Svg ? <Svg source={source} alt={alt} width={width} /> : null
     const snap = await read($, snapshotAtom)
     const busy = await read($, busyAtom)
     const sizes = await read($, sizesAtom)
@@ -923,6 +949,7 @@ export const register: Register = on => {
 
     const prefs = await read($, prefsAtom)
     const sortBy = prefs.sort ?? 'recent'
+    const scheme: Scheme = prefs.colors ?? 'auto'
     const byGroup = new Map<WtGroup, WtRow[]>(GROUPS.map(g => [g.id, []]))
     for (const r of rows) byGroup.get(groupOf(r))?.push(r)
     // Ties, such as sizes not measured yet, fall back to the most recent first.
@@ -1099,17 +1126,35 @@ export const register: Register = on => {
     )
 
     // Where the data comes from and how fresh it is, under the pane's own title.
-    const subtitle = snap ? (
-      <Text dimColor>
-        {`${snap.repo} · base ${snap.base} · updated ${agoText(snap.generatedAt, now)}`}
-        {sizing ? ` · measuring sizes${sizeProgress ? ` ${sizeProgress.value} of ${sizeProgress.max}` : '...'}` : ''}
-        {snap.prEnabled ? '' : ' · no PR data'}
-      </Text>
-    ) : null
+    const subtitleText = snap
+      ? `${snap.repo} · base ${snap.base} · updated ${agoText(snap.generatedAt, now)}` +
+        (sizing ? ` · measuring sizes${sizeProgress ? ` ${sizeProgress.value} of ${sizeProgress.max}` : '...'}` : '') +
+        (snap.prEnabled ? '' : ' · no PR data')
+      : ''
+    const subtitle = !snap ? null : art ? (
+      pic(headerArt(W, scheme, { title: TITLE, subtitle: subtitleText }), `${TITLE}: ${subtitleText}`)
+    ) : (
+      <Text dimColor>{subtitleText}</Text>
+    )
 
-    // The filter: one segmented control, the selected segment raised.
-    const segment = (f: WtFilter, name: string, n: number) => {
+    // The filter: one segmented control, the selected segment raised. On the desktop each segment is a
+    // drawn piece of the track, its own press.
+    const segments: [WtFilter, string, number][] = [
+      ['all', 'All', rows.length],
+      ['needs', 'Needs You', count('needs')],
+      ['review', 'In Review', count('review')],
+      ['done', 'Ready', count('done')],
+    ]
+    const segment = ([f, name, n]: [WtFilter, string, number], i: number) => {
       const chosen = view.filter === f
+      if (art) {
+        const a = segmentArt(scheme, { label: name, count: String(n), chosen, first: i === 0, last: i === segments.length - 1 })
+        return (
+          <Button key={`filter:${f}`} plain label={`${name} ${n}`} onPress={() => setFilter(f)}>
+            {pic(a.svg, `${name} ${n}${chosen ? ', shown' : ''}`, a.width)}
+          </Button>
+        )
+      }
       return (
         <Box key={`seg:${f}`} paddingX={1} backgroundColor={chosen ? fill(RAISED) : undefined}>
           <Button key={`filter:${f}`} plain dimColor={!chosen} label={`${name} ${n}`} onPress={() => setFilter(f)} />
@@ -1119,11 +1164,8 @@ export const register: Register = on => {
     // The order sits at the row's end as a pop-up button, as a Finder window's Sort By.
     const controls = (
       <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
-        <Box flexDirection="row" backgroundColor={fill(TRACK)}>
-          {segment('all', 'All', rows.length)}
-          {segment('needs', 'Needs You', count('needs'))}
-          {segment('review', 'In Review', count('review'))}
-          {segment('done', 'Ready', count('done'))}
+        <Box flexDirection="row" gap={0} backgroundColor={art ? undefined : fill(TRACK)}>
+          {segments.map(segment)}
         </Box>
         <Box flexGrow={1} />
         {rows.length > 0 ? (
@@ -1310,6 +1352,48 @@ export const register: Register = on => {
         cleanView('all')
       )
 
+    // Storage, grouped in one card: the worktrees' share of the drive, then their build output. On the
+    // desktop the card is drawn, and the delete button laid over the end of its foot.
+    const idleLabel = `Delete Idle Build Output · ${fmtBytes(idleObj)}…`
+    const idlePill =
+      art && idleCleanable.length > 0 && !(clean && clean.origin === 'all')
+        ? pillArt(scheme, idleLabel, '', { height: BUILD_H, right: 12 })
+        : null
+    const buildText = ` · ${fmtBytes(buildTotal)} in ${plural(cleanable.length, 'worktree')}`
+    const storageCard =
+      art && snap ? (
+        <Box flexDirection="column">
+          {pic(
+            storageArt(W, scheme, {
+              lead: `${plural(rows.length, 'worktree')}${totalBytes ? ` ${rows.length === 1 ? 'uses' : 'use'} ` : ''}`,
+              strong: totalBytes ? fmtBytes(totalBytes) : '',
+              rest: diskText,
+              parts: barGroups.map(g => ({ tone: g.id, title: g.title, bytes: g.bytes, label: fmtBytes(g.bytes) })),
+              roundBottom: buildTotal <= 0,
+            }),
+            `${plural(rows.length, 'worktree')}${usage}${diskText}${barGroups.map(g => `; ${g.title} ${fmtBytes(g.bytes)}`).join('')}`,
+          )}
+          {buildTotal > 0 ? (
+            <Box key="build" position="relative">
+              {pic(buildArt(W, scheme, { lead: 'Build output', rest: buildText, reserve: idlePill?.width ?? 0 }), `Build output${buildText}`)}
+              {idlePill ? (
+                <Box position="absolute" right={0} top={0}>
+                  <Button key="clean-idle" plain label={idleLabel} onPress={() => openClean('all', idleCleanable)}>
+                    {pic(idlePill.svg, idleLabel, idlePill.width)}
+                  </Button>
+                </Box>
+              ) : null}
+            </Box>
+          ) : null}
+          {cleanView('all')}
+        </Box>
+      ) : (
+        <Box flexDirection="column" gap={1} paddingX={1} backgroundColor={fill(CELL)}>
+          {storage}
+          {buildLine}
+        </Box>
+      )
+
     const confirmView = confirm ? (
       <Box flexDirection="column" gap={1} borderStyle="round" borderColor="warning" paddingX={1}>
         <Text weight="semibold">
@@ -1387,7 +1471,14 @@ export const register: Register = on => {
       const hidden = row.sessions.length - shown.length
       const facts = factsLine(row, now)
       return (
-        <Box flexDirection="column" marginLeft={2} paddingX={1} backgroundColor={tint('subtle')} gap={1}>
+        <Box
+          flexDirection="column"
+          gap={1}
+          {...(art
+            ? // Inside the drawn card, in its fill, lined up under the branch name.
+              { paddingLeft: 7, paddingRight: 2, paddingY: 1, backgroundColor: fill(CELL) }
+            : { marginLeft: 2, paddingX: 1, backgroundColor: tint('subtle') })}
+        >
           <Box flexDirection="column">
             {facts ? <Text dimColor>{facts}</Text> : null}
             {row.pr ? <Link href={row.pr.url} label={`PR ${row.pr.id} · ${row.pr.title} (${row.pr.status})`} /> : null}
@@ -1463,6 +1554,66 @@ export const register: Register = on => {
         : step?.does === 'session' && target
           ? { tip: `open session: ${clip(target.title || '(untitled)', 40)}`, run: () => openSession(target.id) }
           : null
+      if (art) {
+        // One drawn strip, a press on it opens the details; the pick box and a step to take are strips of
+        // their own laid over its ends.
+        const name = row.branch || row.name
+        const removingHere = removing && isPicked
+        const stepText = removingHere ? (busy.startsWith('Removing') ? '⧗ removing…' : '⧗ checking…') : (step?.label ?? '')
+        const stepPill = !removingHere && step && act ? stepArt(scheme, step.label, scanning) : null
+        const diff = row.commits > 0 ? `+${fmtCount(row.ins)}  −${fmtCount(row.del)}` : ''
+        const age = ago(activity(row), now)
+        const size = bytes ? fmtBytes(bytes) : ''
+        const label = [name, status, row.detail, diff, age, size, stepText].filter(Boolean).join(' · ')
+        return (
+          <Box key={`wt:${row.path}`} flexDirection="column">
+            <Box key={`line:${row.path}`} position="relative">
+              <Button key={`row:${row.path}`} plain label={label} onPress={toggle}>
+                {pic(
+                  rowArt(W, scheme, {
+                    open: isOpen,
+                    branch: name,
+                    status,
+                    diff,
+                    age,
+                    size,
+                    step: stepPill ? '' : stepText,
+                    stepTone: removingHere ? 'warn' : 'dim',
+                    dim: scanning,
+                  }),
+                  label,
+                )}
+              </Button>
+              {row.main ? null : (
+                <Box position="absolute" left={0} top={0}>
+                  {keep ? (
+                    <Button
+                      key={`nopick:${row.path}`}
+                      plain
+                      label={`Cannot be removed: ${keep}`}
+                      onPress={() => $.ui.toast(`Cannot be removed: ${keep}`)}
+                    >
+                      {pic(boxArt(scheme, 'dim'), `Cannot be removed: ${keep}`, PICK_W)}
+                    </Button>
+                  ) : (
+                    <Button key={`pick:${row.path}`} plain label={`${isPicked ? 'Unpick' : 'Pick'} ${name}`} onPress={togglePick}>
+                      {pic(boxArt(scheme, isPicked ? 'on' : 'off'), `${isPicked ? 'Picked' : 'Pick'} ${name}`, PICK_W)}
+                    </Button>
+                  )}
+                </Box>
+              )}
+              {stepPill && step && act ? (
+                <Box position="absolute" right={0} top={0}>
+                  <Button key={`step:${row.path}`} plain label={step.label} onPress={() => void act.run()}>
+                    {pic(stepPill.svg, `${step.text} · click to ${act.tip}`, stepPill.width)}
+                  </Button>
+                </Box>
+              ) : null}
+            </Box>
+            {isOpen ? details(row, keep) : null}
+          </Box>
+        )
+      }
       // The step as a text button in the accent color: blue means "press to act", and nothing else here.
       const stepView = step ? (
         act ? (
@@ -1623,51 +1774,76 @@ export const register: Register = on => {
       if (list.length === 0) return null
       const folded = !query && view.filter === 'all' && view.collapsed.includes(g.id)
       const sizeText = g.id === 'main' ? '' : withBytes(bytesOf(list.map(r => r.path)))
+      const fold = () =>
+        setView(v => ({
+          ...v,
+          collapsed: v.collapsed.includes(g.id) ? v.collapsed.filter(x => x !== g.id) : [...v.collapsed, g.id],
+        }))
+      // Red: it deletes. The header already gives the group's size, so "all" needs no bytes.
+      const rmLabel =
+        g.id !== 'done' || removableDone.length === 0 || confirm
+          ? ''
+          : removing
+            ? `⧗ ${busy.startsWith('Removing') ? 'Removing' : 'Checking'}…`
+            : removableDone.length === list.length
+              ? `Remove All ${removableDone.length}…`
+              : `Remove ${removableDone.length}${withBytes(bytesOf(removableDone.map(r => r.path)))}…`
+      const removeDone = async () => {
+        await update($, selectedAtom, () => removableDone.map(r => r.path))
+        await openConfirm($, false)
+      }
+      const panel = g.id === 'done' && removalPanel ? ((panelInGroup = true), removalPanel) : null
+      if (art) {
+        // The heading drawn above its card, the remove button laid over its end; the card's rows between a
+        // drawn top and bottom edge.
+        const pill = rmLabel ? pillArt(scheme, rmLabel, removing ? 'warn' : 'red', { height: HEAD_H, right: 0 }) : null
+        const meta = `${list.length}${sizeText}`
+        return (
+          <Box key={`grp:${g.id}`} flexDirection="column">
+            <Box key={`head:${g.id}`} position="relative">
+              <Button key={`fold:${g.id}`} plain label={`${g.title} ${meta}${folded ? ', folded' : ''}`} onPress={fold}>
+                {pic(
+                  groupArt(W, scheme, { tone: scanning ? 'fg3' : (g.id as Tone), title: g.title, meta, folded, reserve: pill?.width ?? 0 }),
+                  `${g.title}: ${g.tip}. ${meta}`,
+                )}
+              </Button>
+              {pill ? (
+                <Box position="absolute" right={0} top={0}>
+                  <Button key="rm-done" plain label={rmLabel} onPress={removeDone}>
+                    {pic(pill.svg, rmLabel, pill.width)}
+                  </Button>
+                </Box>
+              ) : null}
+            </Box>
+            {panel}
+            {folded ? null : (
+              <Box flexDirection="column">
+                {pic(capArt(W, scheme, 'top'), 'card top')}
+                {list.map(r => rowView(r, g))}
+                {pic(capArt(W, scheme, 'bottom'), 'card bottom')}
+              </Box>
+            )}
+          </Box>
+        )
+      }
       return (
         <Box key={`grp:${g.id}`} flexDirection="column">
           <Box flexDirection="row" gap={1} alignItems="center">
             {withTip(`grp:${g.id}`, `${g.title}: ${g.tip}`, <Text color={scanning ? 'inactive' : g.hex}>●</Text>, 'left')}
-            <Button
-              key={`fold:${g.id}`}
-              plain
-              onPress={() =>
-                setView(v => ({
-                  ...v,
-                  collapsed: v.collapsed.includes(g.id) ? v.collapsed.filter(x => x !== g.id) : [...v.collapsed, g.id],
-                }))
-              }
-            >
+            <Button key={`fold:${g.id}`} plain onPress={fold}>
               <Text dimColor>{folded ? '▸ ' : '▾ '}</Text>
               <Text weight="semibold">{g.title}</Text>
             </Button>
             <Box flexGrow={1}>
               <Text dimColor>{`${list.length}${sizeText}${folded ? '  · folded' : ''}`}</Text>
             </Box>
-            {g.id === 'done' && removableDone.length > 0 && !confirm
-              ? (() => {
-                  // Red: it deletes. The header already gives the group's size, so "all" needs no bytes.
-                  const all = removableDone.length === list.length
-                  const label = removing
-                    ? `⧗ ${busy.startsWith('Removing') ? 'Removing' : 'Checking'}…`
-                    : all
-                      ? `Remove All ${removableDone.length}…`
-                      : `Remove ${removableDone.length}${withBytes(bytesOf(removableDone.map(r => r.path)))}…`
-                  return (
-                    <Button
-                      key="rm-done"
-                      label={label}
-                      onPress={async () => {
-                        await update($, selectedAtom, () => removableDone.map(r => r.path))
-                        await openConfirm($, false)
-                      }}
-                    >
-                      <Text color={removing ? 'warning' : 'error'}>{label}</Text>
-                    </Button>
-                  )
-                })()
-              : null}
+            {rmLabel ? (
+              <Button key="rm-done" label={rmLabel} onPress={removeDone}>
+                <Text color={removing ? 'warning' : 'error'}>{rmLabel}</Text>
+              </Button>
+            ) : null}
           </Box>
-          {g.id === 'done' && removalPanel ? ((panelInGroup = true), removalPanel) : null}
+          {panel}
           {folded ? null : (
             <Box flexDirection="column" backgroundColor={fill(CELL)}>
               {list.map(r => rowView(r, g))}
@@ -1694,6 +1870,21 @@ export const register: Register = on => {
           label={`${box(prefs.autoOpen)} Show the widget in every session`}
           onPress={() => setPrefs(p => ({ ...p, autoOpen: !p.autoOpen }))}
         />
+        {art ? (
+          <Select
+            key="colors"
+            label="Colors"
+            options={[
+              { value: 'auto', label: 'Match the App' },
+              { value: 'light', label: 'Light' },
+              { value: 'dark', label: 'Dark' },
+            ]}
+            value={scheme}
+            onSelect={v => {
+              if (v === 'auto' || v === 'light' || v === 'dark') void setPrefs(p => ({ ...p, colors: v }))
+            }}
+          />
+        ) : null}
       </Box>
     )
 
@@ -1708,11 +1899,7 @@ export const register: Register = on => {
           </Box>
         ) : null}
         {prCard}
-        {/* Storage, grouped in one card: the worktrees' share of the drive, then their build output. */}
-        <Box flexDirection="column" gap={1} paddingX={1} backgroundColor={fill(CELL)}>
-          {storage}
-          {buildLine}
-        </Box>
+        {storageCard}
         {controls}
         {error && !removalError ? <Text color="error">{error}</Text> : null}
         {snap ? snap.warnings.map(w => <Text color="warning">{w}</Text>) : null}

@@ -136,9 +136,9 @@ function seed(on: On, opts: { snap?: WtSnapshot; sizes?: object; busy?: string; 
   on('session.cwd', () => ({ value: opts.cwd ?? ELSEWHERE }))
 }
 
-test('worktrees are grouped, with the done group folded, on every surface', async ($, on) => {
+test('worktrees are grouped, with the done group folded, on the plain surfaces', async ($, on) => {
   seed(on)
-  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+  for (const surface of ['terminal', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
 
     // Uncommitted changes and a waiting session put the PR worktree under NEEDS YOU.
@@ -158,7 +158,7 @@ test('worktrees are grouped, with the done group folded, on every surface', asyn
 
 test('unfolding the done group shows the removable worktree with a pick box', async ($, on) => {
   seed(on)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   await ui.press({ key: 'fold:done' })
   expect(await ui.find({ type: 'Text', text: /^Merged$/ })).toBeTruthy()
@@ -182,7 +182,7 @@ const detached = (orphans?: number): WtSnapshot => ({
 
 test('a detached worktree with nothing unique can be removed, and says why', async ($, on) => {
   seed(on, { snap: detached(0) })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await ui.press({ key: 'fold:done' })
   expect(await ui.find({ type: 'Button', key: `pick:${DETACHED_PATH}` })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^Detached, nothing unique$/ })).toBeTruthy()
@@ -192,7 +192,7 @@ test('a detached worktree with nothing unique can be removed, and says why', asy
 for (const orphans of [2, undefined]) {
   test(`a detached worktree is kept while its commits are ${orphans ? 'on no branch' : 'not yet counted'}`, async ($, on) => {
     seed(on, { snap: detached(orphans) })
-    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
     expect(await ui.find({ type: 'Button', key: `pick:${DETACHED_PATH}` })).toBeFalsy()
     if (orphans) expect(await ui.find({ type: 'Text', text: /2 commits on no branch: create a branch/ })).toBeTruthy()
     await ui.unmount()
@@ -201,7 +201,7 @@ for (const orphans of [2, undefined]) {
 
 test('a row opens to its sessions and actions', async ($, on) => {
   seed(on)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   expect(await ui.find({ type: 'Button', key: 'sess:local_1' })).toBeFalsy()
   await ui.press({ key: `row:${PR_PATH}` })
@@ -220,7 +220,7 @@ test('+N archived shows the archived sessions of that row alone', async ($, on) 
   const old = { id: 'local_3', title: 'Old export', archived: true, lastActivity: 1795000000000, turns: 1, waiting: false }
   const [pr, merged] = SNAP.worktrees
   seed(on, { snap: { ...SNAP, worktrees: [pr!, { ...merged!, sessions: [old] }] } })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   await ui.press({ key: 'fold:done' })
   await ui.press({ key: `row:${PR_PATH}` })
@@ -241,7 +241,7 @@ test('a row that cannot be removed says why on its dim pick box', async ($, on) 
     toasts.push(e.text)
     return { value: undefined }
   })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await ui.find({ type: 'Button', key: `pick:${PR_PATH}` })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: /Cannot be removed: (uncommitted changes|session active)/ })).toBeTruthy()
   // A press says it too, and nothing is picked.
@@ -258,7 +258,7 @@ test('line counts stay short', async ($, on) => {
     { ...row, path: `${row.path}2`, ins: 133_049, del: 999_600 },
   ]
   seed(on, { snap: { ...SNAP, worktrees } })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await ui.press({ key: 'fold:done' })
   expect(await ui.find({ type: 'Text', text: /^\+8\.8M  −3\.1k$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^\+133k  −1\.0M$/ })).toBeTruthy()
@@ -278,7 +278,7 @@ function opened(on: On): string[] {
 test('a step only a person can take opens the session waiting there', async ($, on) => {
   seed(on)
   const runs = opened(on)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   expect(await ui.find({ type: 'Text', text: /commit 2 files · click to open session: Faster export/ })).toBeTruthy()
   await ui.press({ key: `step:${PR_PATH}` })
@@ -294,7 +294,7 @@ for (const [provider, url] of [
     const pushed = { ...SNAP.worktrees[1]!, branch: 'alex/Pushed', status: 'pushed' as const, remote: true, unpushed: 0 }
     seed(on, { snap: { ...SNAP, provider, worktrees: [pushed] } })
     const runs = opened(on)
-    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
     await ui.press({ key: `step:${MERGED_PATH}` })
     expect(runs.join('\n')).toContain(url)
@@ -304,7 +304,7 @@ for (const [provider, url] of [
 
 test('a ready worktree is picked with its box', async ($, on) => {
   seed(on, { sizes: SIZES })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   await ui.press({ key: 'fold:done' })
   expect(await ui.find({ type: 'Button', key: 'remove' })).toBeFalsy()
@@ -320,7 +320,7 @@ test('a press that meets a running action is told to wait', async ($, on) => {
     toasts.push(e.text)
     return { value: undefined }
   })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   await ui.press({ key: 'refresh' })
   expect(toasts).toEqual(['Wait for this to finish: Removing 1 worktree...'])
@@ -340,7 +340,7 @@ test('the sort orders each group, and is kept', async ($, on) => {
     stored.set(e.key, e.value)
     return { value: undefined }
   })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   const order = async () => (await ui.findAll({ type: 'Text', text: /^x\// })).map(t => t.text)
 
   expect(await order()).toEqual(['x/bob', 'x/abe', 'x/cara'])
@@ -358,7 +358,7 @@ test('the sort orders each group, and is kept', async ($, on) => {
 
 test('the search narrows the list and ignores folding', async ($, on) => {
   seed(on)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   await ui.input({ key: 'search', text: 'exportformat' })
   expect(await ui.find({ type: 'Text', text: /^Merged$/ })).toBeTruthy()
@@ -370,7 +370,7 @@ test('the search narrows the list and ignores folding', async ($, on) => {
 
 test('the filter chips show one group', async ($, on) => {
   seed(on)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   await ui.press({ key: 'filter:done' })
   expect(await ui.find({ type: 'Text', text: /^Merged$/ })).toBeTruthy()
@@ -380,7 +380,7 @@ test('the filter chips show one group', async ($, on) => {
 
 test('sizes show on rows, groups and the cleanup bar', async ($, on) => {
   seed(on, { snap: { ...SNAP, disk: { name: 'D:', label: 'Data', total: 2 * 2 ** 40, free: 500 * 2 ** 30 } }, sizes: SIZES })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   expect(await ui.find({ type: 'Text', text: /^2 worktrees use 40 GB · D: Data has 500 GB free of 2\.0 TB$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^Ready to Remove$/ })).toBeTruthy()
@@ -404,7 +404,7 @@ test('the widget shows actionable counts', async ($, on) => {
 
 test('an empty pane draws its toolbar', async ($, on) => {
   on('session.cwd', () => ({ value: REPO }))
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   expect((await ui.find({ type: 'Text', text: /No data yet/ }))?.text).toBe('No data yet.')
   expect(await ui.find({ type: 'Button', key: 'filter:all' })).toBeTruthy()
@@ -413,7 +413,7 @@ test('an empty pane draws its toolbar', async ($, on) => {
 
 test('a running scan keeps the old list under a progress bar', async ($, on) => {
   seed(on, { busy: 'Refreshing...' })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   expect(await ui.find({ type: 'Text', text: /Showing the scan from/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /Draft PR #812/ })).toBeTruthy()
@@ -422,7 +422,7 @@ test('a running scan keeps the old list under a progress bar', async ($, on) => 
 
 test('a background scan leaves the list as it is', async ($, on) => {
   seed(on, { busy: 'Updating in the background...', selected: [MERGED_PATH] })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   expect(await ui.find({ type: 'Text', text: /Showing the scan from/ })).toBeFalsy()
   // Nor is it taken for a removal.
@@ -466,7 +466,7 @@ for (const [key, want] of [
       }
       return { value: { code: 0, signal: null } }
     })
-    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
     await ui.press({ key })
     expect(measured).toEqual([...want])
@@ -478,7 +478,7 @@ for (const [key, want] of [
 
 test('a removal check shows its progress under the Done header and on the picked rows', async ($, on) => {
   seed(on, { busy: 'Checking 1 worktree before removal...', selected: [MERGED_PATH] })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   // A removal is no scan: the list is not dimmed and no scan note shows.
   expect(await ui.find({ type: 'Text', text: /Showing the scan from/ })).toBeFalsy()
@@ -490,7 +490,7 @@ test('a removal check shows its progress under the Done header and on the picked
 test('a partly deleted worktree reads as a leftover to remove', async ($, on) => {
   const leftover = { ...SNAP.worktrees[1]!, status: 'missing' as const, leftover: true, detail: 'partly deleted' }
   seed(on, { snap: { ...SNAP, worktrees: [leftover] } })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   await ui.press({ key: 'fold:done' })
   expect(await ui.find({ type: 'Text', text: /^Leftover files$/ })).toBeTruthy()
@@ -502,7 +502,7 @@ test('a partly deleted worktree reads as a leftover to remove', async ($, on) =>
 
 test('a missing Azure DevOps token shows how to fix it, in the pane and the widget', async ($, on) => {
   seed(on, { snap: { ...SNAP, provider: ADO, prEnabled: false, warnings: [], prIssue: { kind: 'no-token', detail: 'no token' } } })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await ui.find({ type: 'Text', text: /no Azure DevOps token/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /organization acme/ })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'pr-store' })).toBeTruthy()
@@ -517,7 +517,7 @@ test('a missing Azure DevOps token shows how to fix it, in the pane and the widg
 
 test('a missing GitHub CLI says how to install it, with no token button', async ($, on) => {
   seed(on, { snap: { ...SNAP, prEnabled: false, warnings: [], prIssue: { kind: 'no-gh', detail: 'gh is not on the PATH' } } })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await ui.find({ type: 'Text', text: /the GitHub CLI is not installed/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /winget install GitHub.cli/ })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'pr-store' })).toBeFalsy()
@@ -526,7 +526,7 @@ test('a missing GitHub CLI says how to install it, with no token button', async 
 
 test('build output can be cleaned in idle worktrees or from one row', async ($, on) => {
   seed(on, { sizes: BUILD_SIZES })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   expect(await ui.find({ type: 'Text', text: /^Build output · 53 GB in 2 worktrees$/ })).toBeTruthy()
   expect((await ui.find({ type: 'Button', key: 'clean-idle' }))?.text).toBe('Delete Idle Build Output · 44 GB…')
@@ -547,10 +547,87 @@ test('build output can be cleaned in idle worktrees or from one row', async ($, 
 
 test('without binary folders in the config the clean dialog offers no binaries', async ($, on) => {
   seed(on, { snap: { ...SNAP, build: { dirs: ['out/*/obj'], binaries: [] } }, sizes: BUILD_SIZES })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   await ui.press({ key: 'clean-idle' })
   expect(await ui.find({ type: 'Button', key: 'clean-go' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'clean-bin' })).toBeFalsy()
+  await ui.unmount()
+})
+
+// The desktop draws the pane as pictures: a row is one SVG strip, its pick box and step strips of their own.
+const rowSource = async (ui: { findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]> }, start: string) =>
+  String((await ui.findAll({ type: 'Svg' })).find(s => String(s.props.alt).startsWith(start))?.props.source)
+
+test('the desktop draws the pane as pictures, each part pressable', async ($, on) => {
+  seed(on)
+  const runs = opened(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const alts = async () => (await ui.findAll({ type: 'Svg' })).map(s => String(s.props.alt))
+
+  expect((await alts()).some(a => /^alex\/FasterExport · Draft PR #812 · \+3\.6k  −4\.2k · .+ · Commit 2 Files$/.test(a))).toBe(true)
+  expect(await ui.find({ type: 'Button', key: `nopick:${PR_PATH}` })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'filter:needs' })).toBeTruthy()
+  expect(await ui.find({ type: 'Select', key: 'sort' })).toBeTruthy()
+  // The drawing follows the app's light or dark mode.
+  expect(await rowSource(ui, 'alex/FasterExport')).toContain('prefers-color-scheme:dark')
+  // The step opens the session waiting there; the row opens its details.
+  await ui.press({ key: `step:${PR_PATH}` })
+  expect(runs.join('\n')).toContain('claude://claude.ai/epitaxy/local_1')
+  await ui.press({ key: `row:${PR_PATH}` })
+  expect(await ui.find({ type: 'Button', key: 'sess:local_1' })).toBeTruthy()
+  // The ready group unfolds to a row with a pick box and no step.
+  expect((await alts()).some(a => a.startsWith('alex/ExportFormat'))).toBe(false)
+  await ui.press({ key: 'fold:done' })
+  expect((await alts()).some(a => a.startsWith('alex/ExportFormat · Merged'))).toBe(true)
+  expect(await ui.find({ type: 'Button', key: `step:${MERGED_PATH}` })).toBeFalsy()
+  await ui.press({ key: `pick:${MERGED_PATH}` })
+  expect(await ui.find({ type: 'Button', key: 'remove' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('the desktop storage card shows the drive, the build output and its delete button', async ($, on) => {
+  seed(on, { snap: { ...SNAP, disk: { name: 'D:', label: 'Data', total: 2 * 2 ** 40, free: 500 * 2 ** 30 } }, sizes: BUILD_SIZES })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const alts = (await ui.findAll({ type: 'Svg' })).map(s => String(s.props.alt))
+
+  expect(alts).toContain('2 worktrees use 70 GB · D: Data has 500 GB free of 2.0 TB; Needs You 30 GB; Ready to Remove 40 GB')
+  expect(alts).toContain('Build output · 53 GB in 2 worktrees')
+  expect((await ui.find({ type: 'Button', key: 'clean-idle' }))?.props.label).toBe('Delete Idle Build Output · 44 GB…')
+  expect((await ui.find({ type: 'Button', key: 'rm-done' }))?.props.label).toBe('Remove All 1…')
+  await ui.press({ key: 'clean-idle' })
+  expect(await ui.find({ type: 'Text', text: /frees about 44 GB/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a narrow desktop pane drops the line counts before the branch name', async ($, on) => {
+  seed(on)
+  const drawn = async (bodyColumns: number) => {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns }, surface: 'desktop' })
+    const source = await rowSource(ui, 'alex/FasterExport')
+    await ui.unmount()
+    return source
+  }
+  expect(await drawn(110)).toContain('+3.6k')
+  const narrow = await drawn(60)
+  expect(narrow).not.toContain('+3.6k')
+  expect(narrow).toContain('alex/FasterExport')
+})
+
+test('the desktop drawing escapes names, and its colors can be forced', async ($, on) => {
+  seed(on, { snap: { ...SNAP, worktrees: [{ ...SNAP.worktrees[0]!, branch: 'x/<b>&"q"' }] } })
+  const stored = new Map<string, unknown>()
+  on('store.set', ($, e) => {
+    stored.set(e.key, e.value)
+    return { value: undefined }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  expect(await rowSource(ui, 'x/<b>')).toContain('x/&lt;b&gt;&amp;&quot;q&quot;')
+  expect(await rowSource(ui, 'x/<b>')).not.toContain('<b>')
+  await ui.select({ key: 'colors', value: 'dark' })
+  expect(await rowSource(ui, 'x/<b>')).not.toContain('prefers-color-scheme')
+  expect(await rowSource(ui, 'x/<b>')).toContain('--fg:#F5F5F7')
+  expect((stored.get('prefs') as { colors?: string }).colors).toBe('dark')
   await ui.unmount()
 })

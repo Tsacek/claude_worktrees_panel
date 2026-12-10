@@ -19,7 +19,9 @@ Every git worktree of the session's repository lands in one group:
 The look follows Apple's Human Interface Guidelines as the
 [apple-design skill](https://github.com/dickwu/apple-design-skill) reads them: one bold element (the
 storage bar), standard controls for filtering and sorting, statuses in words rather than colors, each
-color with one meaning, and title-case buttons that say what they do.
+color with one meaning, and title-case buttons that say what they do. In the desktop app the pane is
+drawn as SVG, so its cards, bar, checkboxes and segmented control look like the mockup in
+`docs/panel.svg`; the terminal, VS Code and the phone apps draw it with plain text and buttons.
 
 It also shows each worktree's disk use, removes finished worktrees safely, and can delete build output
 that a build makes again.
@@ -51,15 +53,19 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
 - **Sort by**, a pop-up at the end of the filter's row, orders the rows within each group: Recent (the
   default), Oldest, Largest or Name. The choice is kept for every session.
 - Each group is a card, one worktree a line: pick box, branch, status in words (`Draft PR #812`,
-  `3 unpushed`, `Merged #57`, `Folder gone`; its detail shows on hover), `+ins −del` since the
+  `3 unpushed`, `Merged #57`, `Folder gone`; its detail is in the line's details), `+ins −del` since the
   branch-off from the base, last activity, disk size and, when you have something to do, the step as a
   blue text button: **Commit 2 Files**, **Push 3**, **Pull 1**, **Reply**, **Rebase**, **Create PR**,
   **New PR** or **Create Branch** (the sentence shows on hover). **Create PR** opens the host's new-PR
   page for the branch; every other step opens the worktree's session, the one waiting for you first.
   A worktree ready to remove has no step: its pick box is it. Click a line for the details: path,
   counts, the PR link, the sessions in that worktree (`+N archived` shows that row's archived ones) and
-  Copy Path / Copy Branch / Show in Explorer / Open in VS Code. Pointing at a line shows Session,
-  Explorer and Copy buttons at its end.
+  Copy Path / Copy Branch / Show in Explorer / Open in VS Code. Outside the desktop app, pointing at a
+  line shows Session, Explorer and Copy buttons at its end. A narrow pane drops the line counts first,
+  then the age, then the status.
+- **Colors**, at the bottom of the pane in the desktop app, draws the pane light or dark. The default,
+  Match the App, follows the app's mode as its images see it; pick Light or Dark if the cards come out
+  in the wrong one.
 - A button pressed while another action runs says so in a toast.
 - **↻ Refresh** re-reads local refs and measures again the worktrees used since their last measurement;
   **⇣ Fetch** runs `git fetch origin --prune` first and measures every size again. A progress bar shows how far a scan is; the old list stays until the
@@ -140,6 +146,9 @@ Session data comes from the desktop app's session records under `%LOCALAPPDATA%\
 opens through its `claude://` app link. `scripts/sizes.ps1` measures each worktree after a scan,
 skipping junctions and symlinks; sizes are kept for an hour in the mod's store. The scripts report their
 steps as `@progress <done> <total> <what>` lines on stderr, which the panel shows as progress bars.
+In the desktop app, `hooks/art.ts` draws each part of the pane as an SVG strip at the pane's width; a
+Button around a strip makes it pressable, and small strips laid over a row's ends are its pick box and
+its step.
 
 ## Development
 
