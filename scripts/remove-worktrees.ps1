@@ -16,6 +16,7 @@ param(
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $env:GIT_TERMINAL_PROMPT = '0'
+. (Join-Path $PSScriptRoot 'config.ps1')
 
 # Progress for the panel: "@progress <done> <total> <what>" lines on stderr, read as they come.
 function Write-Step([int]$Done, [int]$Total, [string]$Text) {
@@ -28,7 +29,7 @@ function Get-NormPath([string]$p) {
 }
 
 function Invoke-Git([string]$Dir, [string[]]$GitArgs) {
-    $out = & git -C $Dir @GitArgs 2>&1
+    $out = & $git -C $Dir @GitArgs 2>&1
     return @{ code = $LASTEXITCODE; text = (@($out) -join "`n").Trim() }
 }
 
@@ -100,14 +101,13 @@ $itemsJson = $itemsJson.Substring($start)
 $items = $itemsJson | ConvertFrom-Json
 $known = @{}
 $mainPath = ''
-foreach ($line in (& git -C $Repo worktree list --porcelain 2>$null)) {
+foreach ($line in (& $git -C $Repo worktree list --porcelain 2>$null)) {
     if ($line -like 'worktree *') {
         $p = Get-NormPath $line.Substring(9)
         if (-not $mainPath) { $mainPath = $p }
         $known[$p] = $true
     }
 }
-. (Join-Path $PSScriptRoot 'config.ps1')
 $beforeRemove = @()
 try { $beforeRemove = @(Get-ConfigList (Read-PanelConfig $Repo) 'beforeRemove') } catch { }
 $results = New-Object System.Collections.Generic.List[object]

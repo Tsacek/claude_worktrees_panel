@@ -1,5 +1,5 @@
 import type { On } from 'claude-code'
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 import type { WtProvider, WtSnapshot } from '../types'
 
@@ -276,6 +276,62 @@ test('a running scan keeps the old list under a progress bar', async ($, on) => 
   expect(await ui.find({ type: 'Text', text: /draft #812/ })).toBeTruthy()
   await ui.unmount()
 })
+
+test('a background scan leaves the list as it is', async ($, on) => {
+  seed(on, { busy: 'Updating in the background...', selected: [MERGED_PATH] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  expect(await ui.find({ type: 'Text', text: /Showing the scan from/ })).toBeFalsy()
+  // Nor is it taken for a removal.
+  await ui.press({ key: 'fold:done' })
+  expect(await ui.find({ type: 'Text', text: /checking…/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+// Refresh measures the worktrees used since their last measurement, Fetch every one: the size script's
+// input lists the worktrees it measures.
+for (const [key, want] of [
+  ['refresh', [PR_PATH]],
+  ['fetch', [PR_PATH, MERGED_PATH]],
+] as const) {
+  test(`${key} measures ${want.length === 1 ? 'only the worktrees used since their sizes were measured' : 'every size'}`, async ($, on) => {
+    // Both measured a minute ago; a session in the PR worktree was active since.
+    const at = Date.now() - 60 * 1000
+    const [pr, merged] = SNAP.worktrees
+    const snap: WtSnapshot = {
+      ...SNAP,
+      worktrees: [{ ...pr!, sessions: [{ ...pr!.sessions[0]!, lastActivity: at + 30 * 1000 }] }, merged!],
+    }
+    const size = { bytes: 2 ** 30, obj: 0, bin: 0, at }
+    const sizes = { [PR_PATH.toLowerCase()]: size, [MERGED_PATH.toLowerCase()]: size }
+    // Not seed(): the scan writes the snapshot, and a fixed answer for a key the pane writes never lets
+    // that write through. The sizes are only read: the size script below answers nothing to store.
+    on('state.get', ($, e, next) =>
+      e.key === 'sizes' ? { value: { value: { shape: 'sizes-1', value: sizes }, version: 1 } } : next(e),
+    )
+    on('session.cwd', () => ({ value: ELSEWHERE }))
+    on('session.repo', () => ({ value: { root: REPO, remote: null, internal: false, name: 'app' } }))
+    mock.store(on)
+    const clock = mock.clock(on)
+    let measured: string[] = []
+    on('process.spawn', async function* (_$, e) {
+      if (e.argv.some(a => a.endsWith('sizes.ps1'))) {
+        measured = JSON.parse(e.input ?? '[]') as string[]
+        yield { stream: 'stdout' as const, text: 'measured' }
+      } else {
+        yield { stream: 'stdout' as const, text: JSON.stringify(snap) }
+      }
+      return { value: { code: 0, signal: null } }
+    })
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+    await ui.press({ key })
+    expect(measured).toEqual([...want])
+    // Past the scripts' timeouts, so no wait is left for the unmount to cut.
+    await clock.advance(11 * 60 * 1000)
+    await ui.unmount()
+  })
+}
 
 test('a removal check shows its progress under the Done header and on the picked rows', async ($, on) => {
   seed(on, { busy: 'Checking 1 worktree before removal...', selected: [MERGED_PATH] })

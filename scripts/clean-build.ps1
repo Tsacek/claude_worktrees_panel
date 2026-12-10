@@ -67,7 +67,7 @@ $parsed = $raw.Substring($start) | ConvertFrom-Json
 $items = @($parsed)
 
 $known = @{}
-foreach ($line in (& git -C $Repo worktree list --porcelain 2>$null)) {
+foreach ($line in (& $git -C $Repo worktree list --porcelain 2>$null)) {
     if ($line -like 'worktree *') { $known[(Get-NormPath $line.Substring(9))] = $true }
 }
 
@@ -98,7 +98,7 @@ foreach ($plan in $plans) {
         Write-Step $done $total "$(Split-Path $r.path -Leaf): $rel"
         $done++
         if (Test-Link $full) { $skipped.Add("$rel is a link"); continue }
-        & git -C $r.path check-ignore -q -- ($rel.Replace('\', '/')) 2>$null
+        & $git -C $r.path check-ignore -q -- ($rel.Replace('\', '/')) 2>$null
         if ($LASTEXITCODE -ne 0) { $skipped.Add("$rel is not ignored by git"); continue }
         if (-not $DryRun) {
             try { Remove-Links $full } catch { $skipped.Add("$rel has a link that could not be unlinked"); continue }

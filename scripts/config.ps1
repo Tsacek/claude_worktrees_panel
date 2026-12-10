@@ -1,11 +1,21 @@
 # Shared by the panel's scripts (dot-sourced): the repository's panel config and folder patterns.
 
+# The git.exe that does the work. Git for Windows puts cmd\git.exe on the PATH, a launcher that starts
+# mingw64\bin\git.exe, so every call starts two processes (149 ms against 73 ms measured). Plain git
+# stays for fetch: the launcher sets up the PATH its credential helpers are found on.
+$git = 'git'
+try {
+    $onPath = (Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $real = Join-Path (Split-Path (Split-Path $onPath)) 'mingw64\bin\git.exe'
+    if (Test-Path -LiteralPath $real) { $git = $real }
+} catch { }
+
 # Reads .claude/worktrees-panel.json from the current directory (the panel runs the scripts in the
 # session's checkout), else the given checkout, else the main checkout. Missing keys stay unset; a file
 # that does not parse throws, naming the file.
 function Read-PanelConfig([string]$Repo) {
     $dirs = @((Get-Location).Path, $Repo)
-    $first = & git -C $Repo worktree list --porcelain 2>$null | Select-Object -First 1
+    $first = & $git -C $Repo worktree list --porcelain 2>$null | Select-Object -First 1
     if ($first -like 'worktree *') { $dirs += $first.Substring(9) }
     foreach ($d in $dirs) {
         $f = Join-Path $d '.claude\worktrees-panel.json'

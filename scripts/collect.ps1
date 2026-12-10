@@ -31,7 +31,7 @@ function Get-NormPath([string]$p) {
 }
 
 function Invoke-Git([string]$Dir, [string[]]$GitArgs) {
-    $o = & git -C $Dir @GitArgs 2>$null
+    $o = & $git -C $Dir @GitArgs 2>$null
     if ($LASTEXITCODE -ne 0) { return $null }
     return $o
 }
@@ -56,13 +56,17 @@ if ($Fetch) {
 
 if (-not $Base) { $Base = Get-ConfigText $config 'base' }
 if (-not $Base) {
-    $head = & git -C $Repo symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>$null
+    $head = & $git -C $Repo symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>$null
     $Base = if ($LASTEXITCODE -eq 0 -and $head) { ([string]$head) -replace '^origin/', '' } else { 'main' }
 }
 $baseRef = "origin/$Base"
-& git -C $Repo rev-parse --verify --quiet $baseRef 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0) { $baseRef = $Base }
-$provider = Get-PrProvider ([string](& git -C $Repo remote get-url origin 2>$null)) $config
+# The base's commit keys the cached merge-bases: it moves only when origin is fetched.
+$baseTip = [string](& $git -C $Repo rev-parse --verify --quiet "$baseRef^{commit}" 2>$null)
+if ($LASTEXITCODE -ne 0) {
+    $baseRef = $Base
+    $baseTip = [string](& $git -C $Repo rev-parse --verify --quiet "$Base^{commit}" 2>$null)
+}
+$provider = Get-PrProvider ([string](& $git -C $Repo remote get-url origin 2>$null)) $config
 
 # Remote branches and local branch commit times, once.
 $remoteHeads = @{}
@@ -267,13 +271,19 @@ foreach ($f in $sessionFiles) {
     })
 }
 
-# Branch-off stats only change with the commits, so they are cached across runs.
+# Answers that depend only on two commits are cached across runs: "<base>|<head>" holds the merge-base
+# and the branch-off line counts, "r:<remote>|<head>" the counts behind and ahead of the remote branch.
+# Without a fetch neither commit moves, so a background refresh asks git for neither.
 $cachePath = Join-Path $env:LOCALAPPDATA 'claude-worktrees-panel\stat-cache.json'
 $statCache = @{}
 if (Test-Path $cachePath) {
     try {
         $cached = [IO.File]::ReadAllText($cachePath) | ConvertFrom-Json
-        foreach ($p in $cached.PSObject.Properties) { $statCache[$p.Name] = @{ files = [int]$p.Value.files; ins = [int]$p.Value.ins; del = [int]$p.Value.del } }
+        foreach ($p in $cached.PSObject.Properties) {
+            $v = @{}
+            foreach ($q in $p.Value.PSObject.Properties) { $v[$q.Name] = $q.Value }
+            $statCache[$p.Name] = $v
+        }
     } catch { }
 }
 $usedKeys = @{}
@@ -307,7 +317,11 @@ foreach ($wt in $worktrees) {
         continue
     }
 
-    $mb = Invoke-Git $dir @('merge-base', 'HEAD', $baseRef)
+    # The commit worktree list reported: the cache keys name it, so git is asked about that same commit.
+    $at = if ($wt.head) { $wt.head } else { 'HEAD' }
+    $ck = if ($baseTip -and $wt.head) { "$baseTip|$($wt.head)" } else { '' }
+    $st = if ($ck) { $statCache[$ck] } else { $null }
+    $mb = if ($st -and $st.mb) { [string]$st.mb } else { Invoke-Git $dir @('merge-base', $at, $baseRef) }
     $bi = if ($wt.branch) { $branchInfo[$wt.branch] } else { $null }
     if ($bi) {
         $row.commits = $bi.ahead; $row.behindBase = $bi.behind; $row.lastCommit = $bi.time
@@ -318,14 +332,13 @@ foreach ($wt in $worktrees) {
         if ($lc) { $row.lastCommit = [int64]$lc * 1000 }
     }
     if ($mb) {
-        $ck = "$mb..$($wt.head)"
-        $st = $statCache[$ck]
-        if (-not $st) {
-            $st = Read-ShortStat (Invoke-Git $dir @('diff', '--shortstat', '--no-renames', '--ignore-submodules=all', $mb, 'HEAD'))
-            $statCache[$ck] = $st
+        if (-not $st -or -not $st.mb) {
+            $st = Read-ShortStat (Invoke-Git $dir @('diff', '--shortstat', '--no-renames', '--ignore-submodules=all', $mb, $at))
+            $st.mb = [string]$mb
+            if ($ck) { $statCache[$ck] = $st }
         }
-        $usedKeys[$ck] = $true
-        $row.files = $st.files; $row.ins = $st.ins; $row.del = $st.del
+        if ($ck) { $usedKeys[$ck] = $true }
+        $row.files = [int]$st.files; $row.ins = [int]$st.ins; $row.del = [int]$st.del
     }
     $row.dirtyFiles = @(Invoke-Git $dir @('status', '--porcelain', '--ignore-submodules=all') | Where-Object { $_ }).Count
     if ($row.dirtyFiles -gt 0) {
@@ -334,10 +347,22 @@ foreach ($wt in $worktrees) {
     }
 
     if ($wt.branch) {
-        if ($remoteHeads[$wt.branch]) {
+        $remoteTip = $remoteHeads[$wt.branch]
+        if ($remoteTip) {
             $row.remote = $true
-            $rc = (Invoke-Git $dir @('rev-list', '--left-right', '--count', "origin/$($wt.branch)...HEAD")) -split '\s+'
-            if ($rc.Count -ge 2) { $row.behindRemote = [int]$rc[0]; $row.unpushed = [int]$rc[1] }
+            $rk = if ($wt.head) { "r:$remoteTip|$($wt.head)" } else { '' }
+            $rv = if ($rk) { $statCache[$rk] } else { $null }
+            if (-not $rv) {
+                $rc = (Invoke-Git $dir @('rev-list', '--left-right', '--count', "$remoteTip...$at")) -split '\s+'
+                if ($rc.Count -ge 2) {
+                    $rv = @{ behind = [int]$rc[0]; ahead = [int]$rc[1] }
+                    if ($rk) { $statCache[$rk] = $rv }
+                }
+            }
+            if ($rv) {
+                if ($rk) { $usedKeys[$rk] = $true }
+                $row.behindRemote = [int]$rv.behind; $row.unpushed = [int]$rv.ahead
+            }
         } else {
             $row.unpushed = $row.commits
         }

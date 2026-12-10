@@ -478,15 +478,28 @@ async function loadShared($: Dollar): Promise<void> {
   if (sizes && typeof sizes === 'object') await update($, sizesAtom, cur => ({ ...cur, ...sizes }))
 }
 
-// `remeasure` (the Refresh and Fetch buttons) measures every size again; otherwise only stale ones.
-async function refresh($: Dollar, fetch: boolean, remeasure = false): Promise<void> {
-  if (await read($, busyAtom)) return
+// The busy text of a scan the 10-minute timer started: the list stays as it is, neither dimmed nor
+// under a progress bar.
+const QUIET_BUSY = 'Updating in the background...'
+
+// Whether another action runs. A background scan in the way is shown from then on, so the press that
+// met it does not seem to do nothing.
+async function isBusy($: Dollar): Promise<boolean> {
+  const busy = await read($, busyAtom)
+  if (busy === QUIET_BUSY) await update($, busyAtom, () => 'Refreshing...')
+  return !!busy
+}
+
+// `remeasure` (the buttons): Fetch measures every size again, Refresh the worktrees used since their
+// last measurement; otherwise only stale sizes are measured. `quiet` is the timer's scan.
+async function refresh($: Dollar, fetch: boolean, remeasure = false, quiet = false): Promise<void> {
+  if (quiet ? await read($, busyAtom) : await isBusy($)) return
   const repo = await $.session.repo()
   if (!repo) {
     await update($, errorAtom, () => 'This session is not in a git repository.')
     return
   }
-  await update($, busyAtom, () => (fetch ? 'Fetching origin and refreshing...' : 'Refreshing...'))
+  await update($, busyAtom, () => (quiet ? QUIET_BUSY : fetch ? 'Fetching origin and refreshing...' : 'Refreshing...'))
   let ok = false
   try {
     await $.store.set(storeKey('lease', repo.root), Date.now())
@@ -517,20 +530,25 @@ async function refresh($: Dollar, fetch: boolean, remeasure = false): Promise<vo
     await update($, busyAtom, () => '')
     await update($, progressAtom, () => null)
   }
-  if (ok) void measureSizes($, remeasure)
+  if (ok) void measureSizes($, remeasure ? (fetch ? 'all' : 'touched') : 'stale')
 }
 
-// A measurement asked for while one runs: it runs next. `only` null means every worktree.
-let queuedMeasure: { force: boolean; only: Set<string> | null } | null = null
+// Which sizes a measurement takes: unknown and expired ones ('stale'), also those of worktrees used
+// since they were measured ('touched'), or every one ('all').
+type Remeasure = 'stale' | 'touched' | 'all'
+const REMEASURE_RANK: Record<Remeasure, number> = { stale: 0, touched: 1, all: 2 }
 
-// Measures the worktrees whose size is unknown or older than SIZE_TTL_MS (all of them when forced,
-// only the given paths when `only` names some).
-async function measureSizes($: Dollar, force: boolean, only?: string[]): Promise<void> {
+// A measurement asked for while one runs: it runs next. `only` null means every worktree.
+let queuedMeasure: { mode: Remeasure; only: Set<string> | null } | null = null
+
+// Measures the worktrees the mode picks, older than SIZE_TTL_MS counting as expired (only the given
+// paths when `only` names some).
+async function measureSizes($: Dollar, mode: Remeasure, only?: string[]): Promise<void> {
   if (await read($, sizingAtom)) {
     const q = queuedMeasure
     const paths = only ? new Set(only.map(normPath)) : null
     queuedMeasure = {
-      force: force || (q?.force ?? false),
+      mode: q && REMEASURE_RANK[q.mode] > REMEASURE_RANK[mode] ? q.mode : mode,
       only: !paths || (q && !q.only) ? null : new Set([...(q?.only ?? []), ...paths]),
     }
     return
@@ -548,13 +566,15 @@ async function measureSizes($: Dollar, force: boolean, only?: string[]): Promise
       if (pick) return pick.has(normPath(r.path))
       const s = sizes[normPath(r.path)]
       // A size from before the build split (obj, bin) is measured again.
-      if (force || !s || s.obj === undefined || now - s.at > SIZE_TTL_MS) return true
+      if (mode === 'all' || !s || s.obj === undefined || now - s.at > SIZE_TTL_MS) return true
+      // A commit or a session there since the last measurement may have built or deleted files.
+      if (mode === 'touched' && activity(r) > s.at) return true
       return r.status === 'missing' && s.at < snap.generatedAt
     })
     .map(r => r.path)
   if (want.length === 0) return
   const leaseKey = storeKey('sizelease', repo.root)
-  if (!force && now - Number((await $.store.get(leaseKey)) ?? 0) < LEASE_MS) return
+  if (mode === 'stale' && now - Number((await $.store.get(leaseKey)) ?? 0) < LEASE_MS) return
   await $.store.set(leaseKey, now)
   await update($, sizingAtom, () => true)
   await update($, sizeProgressAtom, () => null)
@@ -588,7 +608,7 @@ async function measureSizes($: Dollar, force: boolean, only?: string[]): Promise
   }
   const next = queuedMeasure
   queuedMeasure = null
-  if (next) await measureSizes($, next.force, next.only ? [...next.only] : undefined)
+  if (next) await measureSizes($, next.mode, next.only ? [...next.only] : undefined)
 }
 
 type ScriptResult = { path: string; ok: boolean; reason: string; removed: boolean; branchDeleted: boolean; branchError: string }
@@ -623,7 +643,7 @@ async function runRemoval(
 
 // Opens the remove dialog: judges every picked worktree first, so the dialog shows what will happen.
 async function openConfirm($: Dollar, discardSubmodules: boolean): Promise<void> {
-  if (await read($, busyAtom)) return
+  if (await isBusy($)) return
   const snap = await read($, snapshotAtom)
   const picked = await read($, selectedAtom)
   const sizes = await read($, sizesAtom)
@@ -664,7 +684,7 @@ async function openConfirm($: Dollar, discardSubmodules: boolean): Promise<void>
 
 async function confirmRemoval($: Dollar): Promise<void> {
   const c = await read($, confirmAtom)
-  if (!c || (await read($, busyAtom))) return
+  if (!c || (await isBusy($))) return
   const go = c.items.filter(i => i.ok)
   if (go.length === 0) return
   await update($, busyAtom, () => `Removing ${plural(go.length, 'worktree')}...`)
@@ -735,11 +755,11 @@ async function tick($: Dollar): Promise<void> {
   const lease = Number((await $.store.get(storeKey('lease', repo.root))) ?? 0)
   const now = Date.now()
   if (snap && now - snap.generatedAt < REFRESH_EVERY_MS) {
-    await measureSizes($, false)
+    await measureSizes($, 'stale')
     return
   }
   if (now - lease < LEASE_MS) return
-  await refresh($, false)
+  await refresh($, false, false, true)
 }
 
 function buildOf(sizes: WtSizes, path: string): { obj: number; bin: number } {
@@ -750,7 +770,7 @@ function buildOf(sizes: WtSizes, path: string): { obj: number; bin: number } {
 // Deletes the build output of the worktrees in the clean dialog, then measures them again.
 async function runClean($: Dollar): Promise<void> {
   const c = await read($, cleanAtom)
-  if (!c || c.items.length === 0 || (await read($, busyAtom))) return
+  if (!c || c.items.length === 0 || (await isBusy($))) return
   const repo = await $.session.repo()
   if (!repo) return
   const what = `Cleaning build output in ${plural(c.items.length, 'worktree')}...`
@@ -815,7 +835,7 @@ async function runClean($: Dollar): Promise<void> {
     await update($, progressAtom, () => null)
   }
   await update($, cleanAtom, cur => (cur ? { ...cur, items: [], result: [summary, ...lines].join('\n') } : cur))
-  await measureSizes($, true, c.items.map(i => i.path))
+  await measureSizes($, 'all', c.items.map(i => i.path))
 }
 
 // Opens the full pane on one filter; the widget's counts call this.
@@ -865,7 +885,7 @@ export const register: Register = on => {
     await loadShared($)
     const snap = await read($, snapshotAtom)
     if (!snap || Date.now() - snap.generatedAt > 60 * 1000) void refresh($, false)
-    else void measureSizes($, false)
+    else void measureSizes($, 'stale')
 
     return { text: 'Worktrees pane opened.' }
   })
@@ -1521,7 +1541,7 @@ export const register: Register = on => {
 
     const query = view.search.trim()
     // Removal feedback sits where the Remove button is: under the Done header when that group is drawn.
-    const removing = !!busy && !scanning && !cleaning
+    const removing = !!busy && !scanning && !cleaning && busy !== QUIET_BUSY
     const removalError = /^(Check|Remove) failed/.test(error) ? error : ''
     const removalPanel =
       removing || removalError || notice || confirmView || selectionBar ? (

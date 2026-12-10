@@ -47,13 +47,14 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
   `✓` safe to remove; the sentence shows on hover). Click a line for the details: path, counts, the PR
   link, the sessions in that worktree and Copy path / Copy branch / Explorer / VS Code. Pointing at a
   line shows Session, Explorer and Copy buttons at its end.
-- **↻ Refresh** re-reads local refs and measures every size again; **⇣ Fetch** runs
-  `git fetch origin --prune` first. A progress bar shows how far a scan is; the old list stays until the
+- **↻ Refresh** re-reads local refs and measures again the worktrees used since their last measurement;
+  **⇣ Fetch** runs `git fetch origin --prune` first and measures every size again. A progress bar shows how far a scan is; the old list stays until the
   new one arrives.
 - **The widget** (on by default; the option is at the bottom of the pane) shows `2 need you`,
   `3 in review`, `6 can go · 41 GB` above the prompt of every session in a git repository.
-- While the pane or widget is shown, it refreshes every 10 minutes. Sessions share the result through
-  the mod's store, so only one of them runs the scan.
+- While the pane or widget is shown, it refreshes every 10 minutes in the background, leaving the list
+  as it is until the new one arrives. Sessions share the result through the mod's store, so only one
+  of them runs the scan.
 
 ## Repository config
 
@@ -115,8 +116,11 @@ is deleted only when git ignores it and it is no link; links inside it are unlin
 
 ## How it works
 
-`scripts/collect.ps1` does the scan: git runs sequentially, the PR lookups in parallel, and branch-off
-line counts are cached by commit pair in `%LOCALAPPDATA%\claude-worktrees-panel\stat-cache.json`.
+`scripts/collect.ps1` does the scan: git runs sequentially, the PR lookups in parallel, and merge-bases,
+branch-off line counts and counts against the remote branch are cached by commit pair in
+`%LOCALAPPDATA%\claude-worktrees-panel\stat-cache.json`, so a scan without a fetch asks git little
+beyond `git status`. The scripts call Git for Windows' `mingw64\bin\git.exe` directly rather than the
+`cmd\git.exe` launcher on the PATH, which halves the cost of each call.
 Session data comes from the desktop app's session records under `%LOCALAPPDATA%\Claude-Data`; a session
 opens through its `claude://` app link. `scripts/sizes.ps1` measures each worktree after a scan,
 skipping junctions and symlinks; sizes are kept for an hour in the mod's store. The scripts report their
