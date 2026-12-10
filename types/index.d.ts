@@ -93,9 +93,14 @@ export type WtSnapshot = {
   worktrees: WtRow[]
 }
 
+/** How rows are ordered within each group. */
+export type WtSort = 'recent' | 'oldest' | 'size' | 'name'
+
 export type WtPrefs = {
   showArchived: boolean
   autoOpen: boolean
+  /** Unset in prefs stored before it: 'recent'. */
+  sort?: WtSort
 }
 
 /** Groups the pane sorts worktrees into, in drawing order. */

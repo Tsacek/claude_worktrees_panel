@@ -16,6 +16,7 @@ import type {
   WtSession,
   WtSizes,
   WtSnapshot,
+  WtSort,
   WtStatus,
   WtView,
 } from '../types'
@@ -418,6 +419,14 @@ function branchAction(row: WtRow): WtBranchAction {
 function sizeOf(sizes: WtSizes, path: string): number {
   return sizes[normPath(path)]?.bytes ?? 0
 }
+
+// The orders offered within each group, in drawing order: the comparator of two rows.
+const SORTS: { id: WtSort; label: string; key: (a: WtRow, b: WtRow, sizes: WtSizes) => number }[] = [
+  { id: 'recent', label: 'Recent', key: (a, b) => activity(b) - activity(a) },
+  { id: 'oldest', label: 'Oldest', key: (a, b) => activity(a) - activity(b) },
+  { id: 'size', label: 'Largest', key: (a, b, sizes) => sizeOf(sizes, b.path) - sizeOf(sizes, a.path) },
+  { id: 'name', label: 'Name', key: (a, b) => (a.branch || a.name).localeCompare(b.branch || b.name) },
+]
 
 // Opens a folder, file or link the way a double-click does (the Windows shell), and says so when it fails.
 async function shellOpen($: Dollar, target: string, kind: 'folder' | 'link'): Promise<void> {
@@ -894,6 +903,7 @@ export const register: Register = on => {
       await update($, prefsAtom, p => ({
         showArchived: typeof prefs.showArchived === 'boolean' ? prefs.showArchived : p.showArchived,
         autoOpen: typeof prefs.autoOpen === 'boolean' ? prefs.autoOpen : p.autoOpen,
+        sort: SORTS.some(s => s.id === prefs.sort) ? prefs.sort : p.sort,
       }))
     }
     await loadShared($)
@@ -932,9 +942,13 @@ export const register: Register = on => {
     const now = Date.now()
     const rows = snap?.worktrees ?? []
 
+    const prefs = await read($, prefsAtom)
+    const sortBy = prefs.sort ?? 'recent'
     const byGroup = new Map<WtGroup, WtRow[]>(GROUPS.map(g => [g.id, []]))
     for (const r of rows) byGroup.get(groupOf(r))?.push(r)
-    for (const list of byGroup.values()) list.sort((a, b) => activity(b) - activity(a))
+    // Ties, such as sizes not measured yet, fall back to the most recent first.
+    const sortKey = SORTS.find(s => s.id === sortBy)!.key
+    for (const list of byGroup.values()) list.sort((a, b) => sortKey(a, b, sizes) || activity(b) - activity(a))
     const groupBytes = (g: WtGroup) => (byGroup.get(g) ?? []).reduce((t, r) => t + sizeOf(sizes, r.path), 0)
     const count = (g: WtGroup) => byGroup.get(g)?.length ?? 0
     const withBytes = (b: number) => (b ? ` · ${fmtBytes(b)}` : '')
@@ -986,7 +1000,6 @@ export const register: Register = on => {
     const view = await read($, viewAtom)
     const error = await read($, errorAtom)
     const notice = await read($, noticeAtom)
-    const prefs = await read($, prefsAtom)
     const selected = await read($, selectedAtom)
     const confirm = await read($, confirmAtom)
     const cwd = await $.session.cwd()
@@ -1693,14 +1706,31 @@ export const register: Register = on => {
         {tiles}
         {diskView}
         {buildLine}
-        {terminal || rows.length === 0 ? null : (
-          <Box flexDirection="row" columnGap={2} flexWrap="wrap">
-            {DOTS.filter(d => rows.some(r => dotOf(r).id === d.id)).map(d => (
-              <Text key={`dot:${d.id}`}>
-                <Text color={d.hex}>● </Text>
-                <Text dimColor>{d.label}</Text>
-              </Text>
-            ))}
+        {rows.length === 0 ? null : (
+          // The dot legend (not on the terminal, which writes the status out) and, at the row's end, the order.
+          <Box flexDirection="row" columnGap={2} flexWrap="wrap" alignItems="center">
+            <Box flexDirection="row" columnGap={2} flexWrap="wrap" flexGrow={1}>
+              {terminal
+                ? null
+                : DOTS.filter(d => rows.some(r => dotOf(r).id === d.id)).map(d => (
+                    <Text key={`dot:${d.id}`}>
+                      <Text color={d.hex}>● </Text>
+                      <Text dimColor>{d.label}</Text>
+                    </Text>
+                  ))}
+            </Box>
+            <Box flexDirection="row" gap={1} alignItems="center">
+              <Text dimColor>Sort</Text>
+              {SORTS.map(s => (
+                <Button
+                  key={`sort:${s.id}`}
+                  plain
+                  dimColor={s.id !== sortBy}
+                  label={`${s.id === sortBy ? '◉' : '○'} ${s.label}`}
+                  onPress={() => setPrefs(p => ({ ...p, sort: s.id }))}
+                />
+              ))}
+            </Box>
           </Box>
         )}
         {error && !removalError ? <Text color="error">{error}</Text> : null}

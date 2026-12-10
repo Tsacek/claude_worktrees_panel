@@ -41,6 +41,8 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
   matches branch, worktree name, PR number or title and session titles. Click a group header to fold it.
   The total tile also sets the worktrees' size against their drive:
   `All worktrees · 186 GB of 1.8 TB · D: Data · 412 GB free`.
+- **Sort**, at the end of the legend line, orders the rows within each group: Recent (the default),
+  Oldest, Largest or Name. The choice is kept for every session.
 - Each worktree is one line: a status dot (its label shows on hover; a legend above the list names the
   colors), branch, `+ins -del` since the branch-off from the base, last activity, disk size and the next
   step as a symbol and count (`✎ 2` commit, `↑ 3` push, `↓ 1` pull, `⟲ 140` rebase, `⇄ PR` open a PR,

@@ -302,6 +302,35 @@ test('a press that meets a running action is told to wait', async ($, on) => {
   await ui.unmount()
 })
 
+test('the sort orders each group, and is kept', async ($, on) => {
+  const base = { ...SNAP.worktrees[1]!, status: 'pushed' as const, remote: true, unpushed: 0 }
+  const row = (name: string, lastCommit: number) => ({ ...base, path: `${REPO}\\.claude\\worktrees\\${name}`, name, branch: `x/${name}`, lastCommit })
+  // cara oldest, bob newest, abe between; abe largest, bob smallest.
+  const worktrees = [row('cara', 1795000000000), row('bob', 1795300000000), row('abe', 1795100000000)]
+  const gb = (n: number) => ({ bytes: n * 2 ** 30, obj: 0, bin: 0, at: 1795600000000 })
+  const sizes = { [worktrees[0]!.path.toLowerCase()]: gb(5), [worktrees[1]!.path.toLowerCase()]: gb(1), [worktrees[2]!.path.toLowerCase()]: gb(9) }
+  seed(on, { snap: { ...SNAP, worktrees }, sizes })
+  const stored = new Map<string, unknown>()
+  on('store.set', ($, e) => {
+    stored.set(e.key, e.value)
+    return { value: undefined }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const order = async () => (await ui.findAll({ type: 'Text', text: /^x\// })).map(t => t.text)
+
+  expect(await order()).toEqual(['x/bob', 'x/abe', 'x/cara'])
+  for (const [key, want] of [
+    ['oldest', ['x/cara', 'x/abe', 'x/bob']],
+    ['size', ['x/abe', 'x/cara', 'x/bob']],
+    ['name', ['x/abe', 'x/bob', 'x/cara']],
+  ] as const) {
+    await ui.press({ key: `sort:${key}` })
+    expect(await order()).toEqual([...want])
+  }
+  expect((stored.get('prefs') as { sort?: string }).sort).toBe('name')
+  await ui.unmount()
+})
+
 test('the search narrows the list and ignores folding', async ($, on) => {
   seed(on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
