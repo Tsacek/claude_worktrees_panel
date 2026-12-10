@@ -214,6 +214,94 @@ test('a row opens to its sessions and actions', async ($, on) => {
   await ui.unmount()
 })
 
+test('+N archived shows the archived sessions of that row alone', async ($, on) => {
+  const old = { id: 'local_3', title: 'Old export', archived: true, lastActivity: 1795000000000, turns: 1, waiting: false }
+  const [pr, merged] = SNAP.worktrees
+  seed(on, { snap: { ...SNAP, worktrees: [pr!, { ...merged!, sessions: [old] }] } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  await ui.press({ key: 'fold:done' })
+  await ui.press({ key: `row:${PR_PATH}` })
+  await ui.press({ key: `row:${MERGED_PATH}` })
+  await ui.press({ key: `arch:${PR_PATH}` })
+  expect(await ui.find({ type: 'Button', key: 'sess:local_2' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: `arch:${PR_PATH}` })).toBeFalsy()
+  // The other row keeps its archived session folded away.
+  expect(await ui.find({ type: 'Button', key: 'sess:local_3' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: `arch:${MERGED_PATH}` })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a row that cannot be removed says why on its dim pick box', async ($, on) => {
+  seed(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: `pick:${PR_PATH}` })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /Cannot be removed: (uncommitted changes|session active)/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+// What the shell was asked to open: the session link or PR page a hint opens.
+function opened(on: On): string[] {
+  const runs: string[] = []
+  on('process.run', ($, e) => {
+    runs.push(e.argv.join(' '))
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  return runs
+}
+
+test('a step only a person can take opens the session waiting there', async ($, on) => {
+  seed(on)
+  const runs = opened(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  expect(await ui.find({ type: 'Text', text: /commit 2 files · click to open session: Faster export/ })).toBeTruthy()
+  await ui.press({ key: `step:${PR_PATH}` })
+  expect(runs.join('\n')).toContain('claude://claude.ai/epitaxy/local_1')
+  await ui.unmount()
+})
+
+for (const [provider, url] of [
+  [GITHUB, 'https://github.com/acme/app/compare/main...alex/Pushed?expand=1'],
+  [ADO, 'https://dev.azure.com/acme/App/_git/app/pullrequestcreate?sourceRef=alex%2FPushed&targetRef=main'],
+] as const) {
+  test(`a pushed branch's hint opens the new PR page on ${provider.name}`, async ($, on) => {
+    const pushed = { ...SNAP.worktrees[1]!, branch: 'alex/Pushed', status: 'pushed' as const, remote: true, unpushed: 0 }
+    seed(on, { snap: { ...SNAP, provider, worktrees: [pushed] } })
+    const runs = opened(on)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+    await ui.press({ key: `step:${MERGED_PATH}` })
+    expect(runs.join('\n')).toContain(url)
+    await ui.unmount()
+  })
+}
+
+test('a safe-to-remove hint picks the worktree', async ($, on) => {
+  seed(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  await ui.press({ key: 'fold:done' })
+  expect(await ui.find({ type: 'Button', key: 'remove' })).toBeFalsy()
+  await ui.press({ key: `step:${MERGED_PATH}` })
+  expect(await ui.find({ type: 'Button', key: 'remove' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a press that meets a running action is told to wait', async ($, on) => {
+  seed(on, { busy: 'Removing 1 worktree...' })
+  const toasts: string[] = []
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  await ui.press({ key: 'refresh' })
+  expect(toasts).toEqual(['Wait for this to finish: Removing 1 worktree...'])
+  await ui.unmount()
+})
+
 test('the search narrows the list and ignores folding', async ($, on) => {
   seed(on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })

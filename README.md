@@ -44,9 +44,12 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
 - Each worktree is one line: a status dot (its label shows on hover; a legend above the list names the
   colors), branch, `+ins -del` since the branch-off from the base, last activity, disk size and the next
   step as a symbol and count (`✎ 2` commit, `↑ 3` push, `↓ 1` pull, `⟲ 140` rebase, `⇄ PR` open a PR,
-  `✓` safe to remove; the sentence shows on hover). Click a line for the details: path, counts, the PR
-  link, the sessions in that worktree and Copy path / Copy branch / Explorer / VS Code. Pointing at a
-  line shows Session, Explorer and Copy buttons at its end.
+  `✓` safe to remove; the sentence shows on hover). Click the step to take it: `⇄ PR` opens the host's
+  new-PR page for the branch, `✓` picks the worktree for removal, and a step only you can take opens
+  the worktree's session, the one waiting for you first. Click a line for the details: path, counts, the
+  PR link, the sessions in that worktree (`+N archived` shows that row's archived ones) and Copy path /
+  Copy branch / Explorer / VS Code. Pointing at a line shows Session, Explorer and Copy buttons at its end.
+- A button pressed while another action runs says so in a toast.
 - **↻ Refresh** re-reads local refs and measures again the worktrees used since their last measurement;
   **⇣ Fetch** runs `git fetch origin --prune` first and measures every size again. A progress bar shows how far a scan is; the old list stays until the
   new one arrives.
@@ -98,8 +101,8 @@ The host comes from the `origin` remote URL:
 
 - **Remove all N...** on the Done group header, or tick worktrees and **Remove N selected...**.
   Worktrees with uncommitted changes, unpushed commits, commits after their merged PR, a session active
-  in the last 15 minutes, the main checkout and the session's own worktree cannot be picked (the details
-  say why).
+  in the last 15 minutes, the main checkout and the session's own worktree cannot be picked (their dim
+  box says why on hover, and the details say it too).
 - The dialog first checks each worktree with `scripts/remove-worktrees.ps1 -DryRun` and lists what will
   be removed or skipped, with the space it frees. Options: delete the local branches, discard edits
   inside submodules, archive their sessions.

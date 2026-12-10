@@ -110,6 +110,8 @@ export type WtView = {
   expanded: string[]
   /** Groups drawn folded. */
   collapsed: WtGroup[]
+  /** Worktree paths whose archived sessions are shown; unset in views stored before it. */
+  archived?: string[]
 }
 
 /** Disk use of one worktree folder, links not followed. */

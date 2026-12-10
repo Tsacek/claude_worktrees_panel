@@ -353,36 +353,59 @@ function notRemovable(row: WtRow, cwd: string, now: number): string {
   return ''
 }
 
-// The one thing to do next with a worktree, if any: the sentence, and a symbol with a count for the row.
-function nextStep(row: WtRow, keep: string): { text: string; short: string; color: Color } | null {
+// What a press of a row's next step does: pick the worktree for removal, open the host's new-PR page,
+// open a session there to take the step in, or nothing.
+type StepAction = 'pick' | 'pr' | 'session' | ''
+
+// The one thing to do next with a worktree, if any: the sentence, a symbol with a count for the row, and
+// what pressing it does.
+function nextStep(row: WtRow, keep: string): { text: string; short: string; color: Color; does: StepAction } | null {
   if (row.main) return null
   if (row.status === 'missing') {
-    return { text: row.leftover ? 'leftover files: remove' : 'folder gone: prune', short: '✕', color: 'success' }
+    return { text: row.leftover ? 'leftover files: remove' : 'folder gone: prune', short: '✕', color: 'success', does: 'pick' }
   }
   if (row.dirtyFiles > 0) {
-    return { text: `commit ${plural(row.dirtyFiles, 'file')}`, short: `✎ ${fmtCount(row.dirtyFiles)}`, color: 'warning' }
+    return { text: `commit ${plural(row.dirtyFiles, 'file')}`, short: `✎ ${fmtCount(row.dirtyFiles)}`, color: 'warning', does: 'session' }
   }
-  if (row.behindRemote > 0) return { text: `pull ${row.behindRemote}`, short: `↓ ${fmtCount(row.behindRemote)}`, color: 'warning' }
-  if (row.status === 'merged+') return { text: 'new commits after merge: new PR', short: '⚠ PR', color: 'warning' }
+  if (row.behindRemote > 0) {
+    return { text: `pull ${row.behindRemote}`, short: `↓ ${fmtCount(row.behindRemote)}`, color: 'warning', does: 'session' }
+  }
+  if (row.status === 'merged+') return { text: 'new commits after merge: new PR', short: '⚠ PR', color: 'warning', does: 'session' }
   if (row.unpushed > 0 && row.status !== 'merged') {
-    return { text: `push ${row.unpushed}`, short: `↑ ${fmtCount(row.unpushed)}`, color: 'warning' }
+    return { text: `push ${row.unpushed}`, short: `↑ ${fmtCount(row.unpushed)}`, color: 'warning', does: 'session' }
   }
-  if (waitingSession(row)) return { text: 'session waiting for you', short: '◷', color: 'warning' }
-  if (row.status === 'pushed') return { text: 'open PR', short: '⇄ PR', color: 'suggestion' }
+  if (waitingSession(row)) return { text: 'session waiting for you', short: '◷', color: 'warning', does: 'session' }
+  if (row.status === 'pushed') return { text: 'open PR', short: '⇄ PR', color: 'suggestion', does: 'pr' }
   if (row.status === 'pr' && row.behindBase >= REBASE_HINT) {
-    return { text: `rebase: ${row.behindBase} behind`, short: `⟲ ${fmtCount(row.behindBase)}`, color: 'warning' }
+    return { text: `rebase: ${row.behindBase} behind`, short: `⟲ ${fmtCount(row.behindBase)}`, color: 'warning', does: 'session' }
   }
   if (row.status === 'merged' || row.status === 'empty') {
     return keep
-      ? { text: `keep: ${keep}`, short: '⊘', color: 'inactive' }
-      : { text: 'safe to remove', short: '✓', color: 'success' }
+      ? { text: `keep: ${keep}`, short: '⊘', color: 'inactive', does: '' }
+      : { text: 'safe to remove', short: '✓', color: 'success', does: 'pick' }
   }
   if (row.status === 'detached') {
-    if (row.orphans) return { text: `${plural(row.orphans, 'commit')} on no branch: create a branch`, short: `⊗ ${fmtCount(row.orphans)}`, color: 'warning' }
-    if (row.orphans === 0 && !keep) return { text: 'no branch, nothing unique: safe to remove', short: '✓', color: 'success' }
-    return { text: keep ? `keep: ${keep}` : 'detached HEAD', short: '⊗', color: 'subtle' }
+    if (row.orphans) {
+      return { text: `${plural(row.orphans, 'commit')} on no branch: create a branch`, short: `⊗ ${fmtCount(row.orphans)}`, color: 'warning', does: 'session' }
+    }
+    if (row.orphans === 0 && !keep) return { text: 'no branch, nothing unique: safe to remove', short: '✓', color: 'success', does: 'pick' }
+    return { text: keep ? `keep: ${keep}` : 'detached HEAD', short: '⊗', color: 'subtle', does: '' }
   }
   return null
+}
+
+// The host's page for opening a PR from the branch into the base, or '' where there is no PR host.
+function newPrUrl(provider: WtProvider | undefined, base: string, branch: string): string {
+  const target = base.replace(/^origin\//, '')
+  if (provider?.kind === 'github') {
+    // Slashes stay: GitHub reads "compare/main...alex/feature" as the two branch names.
+    const path = (b: string) => b.split('/').map(encodeURIComponent).join('/')
+    return `${provider.web}/compare/${path(target)}...${path(branch)}?expand=1`
+  }
+  if (provider?.kind === 'ado') {
+    return `${provider.web}/pullrequestcreate?sourceRef=${encodeURIComponent(branch)}&targetRef=${encodeURIComponent(target)}`
+  }
+  return ''
 }
 
 function branchAction(row: WtRow): WtBranchAction {
@@ -482,12 +505,17 @@ async function loadShared($: Dollar): Promise<void> {
 // under a progress bar.
 const QUIET_BUSY = 'Updating in the background...'
 
-// Whether another action runs. A background scan in the way is shown from then on, so the press that
-// met it does not seem to do nothing.
+// Whether another action runs; if so, a toast tells the press that met it to wait, and a background
+// scan in the way is shown from then on.
 async function isBusy($: Dollar): Promise<boolean> {
-  const busy = await read($, busyAtom)
-  if (busy === QUIET_BUSY) await update($, busyAtom, () => 'Refreshing...')
-  return !!busy
+  let busy = await read($, busyAtom)
+  if (!busy) return false
+  if (busy === QUIET_BUSY) {
+    busy = 'Refreshing...'
+    await update($, busyAtom, () => busy)
+  }
+  $.ui.toast(`Wait for this to finish: ${busy}`)
+  return true
 }
 
 // `remeasure` (the buttons): Fetch measures every size again, Refresh the worktrees used since their
@@ -1344,7 +1372,8 @@ export const register: Register = on => {
     }
 
     const details = (row: WtRow, keep: string) => {
-      const shown = row.sessions.filter(s => prefs.showArchived || !s.archived)
+      const withArchived = prefs.showArchived || (view.archived ?? []).includes(row.path)
+      const shown = row.sessions.filter(s => withArchived || !s.archived)
       const hidden = row.sessions.length - shown.length
       const facts = factsLine(row, now)
       return (
@@ -1367,7 +1396,7 @@ export const register: Register = on => {
                   plain
                   dimColor
                   label={`+${hidden} archived`}
-                  onPress={() => setPrefs(p => ({ ...p, showArchived: true }))}
+                  onPress={() => setView(v => ({ ...v, archived: [...(v.archived ?? []), row.path] }))}
                 />
               ) : null}
             </Box>
@@ -1413,6 +1442,34 @@ export const register: Register = on => {
           ...v,
           expanded: v.expanded.includes(row.path) ? v.expanded.filter(p => p !== row.path) : [...v.expanded, row.path],
         }))
+      const togglePick = () =>
+        update($, selectedAtom, sel => (sel.includes(row.path) ? sel.filter(p => p !== row.path) : [...sel, row.path]))
+      // The hint does its step where the panel can; a step only a person can take opens a session to take
+      // it in, the one waiting for you first.
+      const target = row.sessions.find(s => s.waiting && !s.archived) ?? latest
+      const prUrl = step?.does === 'pr' ? newPrUrl(snap?.provider, snap?.base ?? '', row.branch) : ''
+      const act =
+        step?.does === 'pick' && !keep
+          ? { tip: isPicked ? 'unpick' : 'pick for removal', run: togglePick }
+          : prUrl
+            ? { tip: 'open the PR page', run: () => shellOpen($, prUrl, 'link') }
+            : step?.does === 'session' && target
+              ? { tip: `open session: ${clip(target.title || '(untitled)', 40)}`, run: () => openSession(target.id) }
+              : null
+      const hint = (label: string, color: Color, props: { tabular?: boolean; wrap?: 'truncate-end' }) => {
+        const text = (
+          <Text color={color} {...props}>
+            {label}
+          </Text>
+        )
+        return act ? (
+          <Button key={`step:${row.path}`} plain onPress={() => void act.run()}>
+            {text}
+          </Button>
+        ) : (
+          text
+        )
+      }
       return (
         <Box key={`wt:${row.path}`} flexDirection="column">
           <Box
@@ -1424,14 +1481,13 @@ export const register: Register = on => {
             hover={terminal ? undefined : { backgroundColor: `${g.hex}33` }}
           >
             {terminal ? <Text color={scanning ? 'inactive' : g.color}>▍</Text> : null}
-            {keep ? null : (
-              <Button
-                key={`pick:${row.path}`}
-                plain
-                onPress={() =>
-                  update($, selectedAtom, sel => (sel.includes(row.path) ? sel.filter(p => p !== row.path) : [...sel, row.path]))
-                }
-              >
+            {keep ? (
+              // A dim box saying why, where the pointer can ask; the terminal's details say it.
+              terminal || row.main ? null : (
+                withTip(`nopick:${row.path}`, `Cannot be removed: ${keep}`, <Text dimColor>{box(false)}</Text>, 'left')
+              )
+            ) : (
+              <Button key={`pick:${row.path}`} plain onPress={togglePick}>
                 <Text color={isPicked ? 'success' : 'inactive'}>{box(isPicked)}</Text>
               </Button>
             )}
@@ -1515,19 +1571,15 @@ export const register: Register = on => {
                 </Text>
               ) : terminal ? (
                 step ? (
-                  <Text color={scanning ? 'inactive' : step.color} wrap="truncate-end">
-                    {step.text}
-                  </Text>
+                  hint(step.text, scanning ? 'inactive' : step.color, { wrap: 'truncate-end' })
                 ) : null
               ) : (
                 <Box width={7} flexShrink={0} justifyContent="flex-end">
                   {step
                     ? withTip(
                         `hint:${row.path}`,
-                        step.text,
-                        <Text color={scanning ? 'inactive' : step.color} tabular>
-                          {step.short}
-                        </Text>,
+                        act ? `${step.text} · click to ${act.tip}` : step.text,
+                        hint(step.short, scanning ? 'inactive' : step.color, { tabular: true }),
                       )
                     : null}
                 </Box>
