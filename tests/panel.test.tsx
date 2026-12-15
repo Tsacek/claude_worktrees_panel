@@ -579,7 +579,7 @@ test('the desktop draws the pane as pictures, each part pressable', async ($, on
   // The ready group unfolds to a row with a pick box and no step.
   expect((await alts()).some(a => a.startsWith('alex/ExportFormat'))).toBe(false)
   await ui.press({ key: 'fold:done' })
-  expect((await alts()).some(a => a.startsWith('alex/ExportFormat · Merged'))).toBe(true)
+  expect((await alts()).some(a => a.startsWith('alex/ExportFormat · No session · Merged'))).toBe(true)
   expect(await ui.find({ type: 'Button', key: `step:${MERGED_PATH}` })).toBeFalsy()
   await ui.press({ key: `pick:${MERGED_PATH}` })
   expect(await ui.find({ type: 'Button', key: 'remove' })).toBeTruthy()
@@ -629,5 +629,46 @@ test('the desktop drawing escapes names, and its colors can be forced', async ($
   expect(await rowSource(ui, 'x/<b>')).not.toContain('prefers-color-scheme')
   expect(await rowSource(ui, 'x/<b>')).toContain('--fg:#F5F5F7')
   expect((stored.get('prefs') as { colors?: string }).colors).toBe('dark')
+  await ui.unmount()
+})
+
+test('a worktree no live session works in is marked', async ($, on) => {
+  const old = { id: 'local_3', title: 'Old export', archived: true, lastActivity: 1795000000000, turns: 1, waiting: false }
+  const [pr, merged] = SNAP.worktrees
+  const bare = { ...merged!, path: `${MERGED_PATH}2`, name: 'bare', branch: 'alex/Bare' }
+  seed(on, { snap: { ...SNAP, worktrees: [pr!, { ...merged!, sessions: [old] }, bare] } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'filter:all' })
+  await ui.press({ key: 'filter:done' })
+  expect((await ui.findAll({ type: 'Text', text: /^Session archived$/ })).length).toBe(1)
+  expect((await ui.findAll({ type: 'Text', text: /^No session$/ })).length).toBe(1)
+  await ui.unmount()
+
+  const d = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await d.press({ key: 'filter:done' })
+  expect(await rowSource(d, 'alex/Bare')).toContain('>No session<')
+  expect(await rowSource(d, 'alex/ExportFormat')).toContain('>Session archived<')
+  await d.unmount()
+})
+
+test("a row's details list its unpushed commits and changed files", async ($, on) => {
+  const pr = {
+    ...SNAP.worktrees[0]!,
+    unpushed: 25,
+    log: ['abc1234\tSpeed up the export', 'def5678\tAdd a test'],
+    dirtyFiles: 3,
+    dirty: [' M src/export.ts', '?? notes.txt'],
+  }
+  seed(on, { snap: { ...SNAP, worktrees: [pr, SNAP.worktrees[1]!] } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+
+  await ui.press({ key: `row:${PR_PATH}` })
+  expect(await ui.find({ type: 'Text', text: /^Unpushed Commits {2}25$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^abc1234 {2}Speed up the export$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^and 23 more$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Uncommitted Changes {2}3$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^modified {2}src\/export\.ts$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^new {7}notes\.txt$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^and 1 more$/ })).toBeTruthy()
   await ui.unmount()
 })

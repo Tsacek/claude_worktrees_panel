@@ -36,6 +36,19 @@ function Invoke-Git([string]$Dir, [string[]]$GitArgs) {
     return $o
 }
 
+# The newest commits of a range as "<hash>\t<subject>" lines, cached by the range's commit pair.
+$listMax = 20
+function Get-CommitLog([string]$Dir, [string]$Range, [string]$Key) {
+    $k = if ($Key) { "log:$Key" } else { '' }
+    $lines = if ($k) { $statCache[$k] } else { $null }
+    if (-not $lines) {
+        $lines = @(Invoke-Git $Dir @('log', "-n$listMax", '--format=%h%x09%s', $Range) | Where-Object { $_ })
+        if ($k -and $lines.Count) { $statCache[$k] = [object[]]$lines }
+    }
+    if ($k) { $usedKeys[$k] = $true }
+    return [object[]]@($lines)
+}
+
 function Read-ShortStat($lines) {
     $r = @{ files = 0; ins = 0; del = 0 }
     $s = ($lines | Out-String)
@@ -299,7 +312,7 @@ foreach ($wt in $worktrees) {
         status = ''; detail = ''; commits = 0; unpushed = 0; behindRemote = 0; behindBase = 0
         remote = $false; pr = $null; leftover = $false; orphans = $null
         files = 0; ins = 0; del = 0; dirtyFiles = 0; dirtyIns = 0; dirtyDel = 0; lastCommit = [int64]0
-        sessions = @()
+        sessions = @(); log = @(); dirty = @()
     }
     $sess = $sessionsByPath[(Get-NormPath $dir)]
     if ($sess) { $row.sessions = [object[]]@($sess | Sort-Object lastActivity -Descending) }
@@ -340,7 +353,10 @@ foreach ($wt in $worktrees) {
         if ($ck) { $usedKeys[$ck] = $true }
         $row.files = [int]$st.files; $row.ins = [int]$st.ins; $row.del = [int]$st.del
     }
-    $row.dirtyFiles = @(Invoke-Git $dir @('status', '--porcelain', '--ignore-submodules=all') | Where-Object { $_ }).Count
+    # The changed files themselves, as porcelain lines ("XY path"): the first ones, for the details.
+    $porcelain = @(Invoke-Git $dir @('-c', 'core.quotePath=false', 'status', '--porcelain', '--ignore-submodules=all') | Where-Object { $_ })
+    $row.dirtyFiles = $porcelain.Count
+    $row.dirty = [object[]]@($porcelain | Select-Object -First $listMax)
     if ($row.dirtyFiles -gt 0) {
         $ds = Read-ShortStat (Invoke-Git $dir @('diff', '--shortstat', '--no-renames', '--ignore-submodules=all', 'HEAD'))
         $row.dirtyIns = $ds.ins; $row.dirtyDel = $ds.del
@@ -363,8 +379,10 @@ foreach ($wt in $worktrees) {
                 if ($rk) { $usedKeys[$rk] = $true }
                 $row.behindRemote = [int]$rv.behind; $row.unpushed = [int]$rv.ahead
             }
+            if ($row.unpushed -gt 0) { $row.log = Get-CommitLog $dir "$remoteTip..$at" $rk }
         } else {
             $row.unpushed = $row.commits
+            if ($row.unpushed -gt 0 -and $mb) { $row.log = Get-CommitLog $dir "$mb..$at" $ck }
         }
     } elseif ($wt.detached) {
         # Commits only this detached HEAD holds: on no branch and no remote. A failed count reads as "some".

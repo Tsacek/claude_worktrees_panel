@@ -58,8 +58,11 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
   blue text button: **Commit 2 Files**, **Push 3**, **Pull 1**, **Reply**, **Rebase**, **Create PR**,
   **New PR** or **Create Branch** (the sentence shows on hover). **Create PR** opens the host's new-PR
   page for the branch; every other step opens the worktree's session, the one waiting for you first.
-  A worktree ready to remove has no step: its pick box is it. Click a line for the details: path,
-  counts, the PR link, the sessions in that worktree (`+N archived` shows that row's archived ones) and
+  A worktree ready to remove has no step: its pick box is it. A tag after the branch marks a worktree
+  no live session works in: **No session**, or **Session archived** when all of its sessions are.
+  Click a line for the details: path, counts, the PR link, the unpushed commits (hash and subject, the
+  newest 20), the uncommitted files (`modified`, `new`, `deleted` and so on, the first 20), the
+  sessions in that worktree (`+N archived` shows that row's archived ones) and
   Copy Path / Copy Branch / Show in Explorer / Open in VS Code. Outside the desktop app, pointing at a
   line shows Session, Explorer and Copy buttons at its end. A narrow pane drops the line counts first,
   then the age, then the status.

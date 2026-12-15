@@ -159,6 +159,8 @@ export function rowLayout(w: number) {
 export type RowArt = {
   open: boolean
   branch: string
+  // A tag after the branch: no live session works there.
+  mark: string
   status: string
   diff: string
   age: string
@@ -172,9 +174,17 @@ export type RowArt = {
 export function rowArt(w: number, scheme: Scheme, r: RowArt): string {
   const L = rowLayout(w)
   const y = 22
+  // The tag keeps its room; the branch name is cut first.
+  const markW = r.mark ? Math.ceil(textWidth(r.mark, 11.5)) + 14 : 0
+  const branch = fit(r.branch, Math.max(40, L.branchW - (markW ? markW + 8 : 0)), 13.5, true)
+  const markX = 56 + textWidth(branch, 13.5, true) + 8
   const body = [
     chevron(38, 17, r.open),
-    text(56, y, 'm', fit(r.branch, L.branchW, 13.5, true)),
+    text(56, y, 'm', branch),
+    markW
+      ? `<rect x="${n(markX)}" y="9" width="${markW}" height="16" rx="8" class="f-raised"/>` +
+        `<text x="${n(markX + markW / 2)}" y="21" class="c s" style="font-size:11.5px">${esc(r.mark)}</text>`
+      : '',
     L.status ? text(L.statusX, y, 'sm s', fit(r.status, L.status, 13)) : '',
     L.diff && r.diff ? text(L.diffR, y, 'sm s n r', fit(r.diff, L.diff, 13)) : '',
     L.age && r.age ? text(L.ageR, y, 'sm s n r', r.age) : '',

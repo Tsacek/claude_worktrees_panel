@@ -328,6 +328,17 @@ function detachedText(row: WtRow): string {
   return `${what} Refresh to check whether its commits are kept elsewhere.`
 }
 
+// A worktree no live session works in: none at all, or only archived ones. The main checkout is no one's.
+function sessionMark(row: WtRow): string {
+  if (row.main || row.status === 'missing') return ''
+  if (row.sessions.length === 0) return 'No session'
+  return row.sessions.every(s => s.archived) ? (row.sessions.length === 1 ? 'Session archived' : 'Sessions archived') : ''
+}
+
+// What a porcelain status code says, in a word.
+const CHANGES: Record<string, string> = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'copied', U: 'conflict', T: 'type changed', '?': 'new' }
+const changeOf = (xy: string) => CHANGES[(xy.trim() || '?')[0]!] ?? 'changed'
+
 function factsLine(row: WtRow, now: number): string {
   const parts: string[] = []
   if (row.commits > 0) parts.push(`${plural(row.commits, 'commit')}, +${row.ins} -${row.del} in ${row.files} files`)
@@ -1488,6 +1499,39 @@ export const register: Register = on => {
               {row.path}
             </Text>
           </Box>
+          {(row.log ?? []).length > 0 ? (
+            <Box flexDirection="column">
+              <Text weight="semibold">
+                {row.remote ? 'Unpushed Commits' : 'Commits Never Pushed'}
+                <Text dimColor>{`  ${row.unpushed}`}</Text>
+              </Text>
+              {(row.log ?? []).map(l => {
+                const [hash, ...subject] = l.split('\t')
+                return (
+                  <Text key={`log:${row.path}:${hash}`} wrap="truncate-end">
+                    <Text dimColor mono>{`${hash}  `}</Text>
+                    {subject.join('\t')}
+                  </Text>
+                )
+              })}
+              {row.unpushed > (row.log ?? []).length ? <Text dimColor>{`and ${row.unpushed - (row.log ?? []).length} more`}</Text> : null}
+            </Box>
+          ) : null}
+          {(row.dirty ?? []).length > 0 ? (
+            <Box flexDirection="column">
+              <Text weight="semibold">
+                Uncommitted Changes
+                <Text dimColor>{`  ${row.dirtyFiles}`}</Text>
+              </Text>
+              {(row.dirty ?? []).map(d => (
+                <Text key={`dirty:${row.path}:${d}`} wrap="truncate-middle">
+                  <Text dimColor>{`${changeOf(d.slice(0, 2)).padEnd(9)} `}</Text>
+                  <Text mono>{d.slice(3)}</Text>
+                </Text>
+              ))}
+              {row.dirtyFiles > (row.dirty ?? []).length ? <Text dimColor>{`and ${row.dirtyFiles - (row.dirty ?? []).length} more`}</Text> : null}
+            </Box>
+          ) : null}
           {shown.length > 0 || hidden > 0 ? (
             <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center">
               {shown.map(sessionButton)}
@@ -1532,6 +1576,7 @@ export const register: Register = on => {
 
     const rowView = (row: WtRow, g: (typeof GROUPS)[number]) => {
       const status = statusOf(row)
+      const mark = sessionMark(row)
       const keep = notRemovable(row, cwd, now)
       const isPicked = selected.includes(row.path)
       const isOpen = view.expanded.includes(row.path)
@@ -1564,7 +1609,7 @@ export const register: Register = on => {
         const diff = row.commits > 0 ? `+${fmtCount(row.ins)}  −${fmtCount(row.del)}` : ''
         const age = ago(activity(row), now)
         const size = bytes ? fmtBytes(bytes) : ''
-        const label = [name, status, row.detail, diff, age, size, stepText].filter(Boolean).join(' · ')
+        const label = [name, mark, status, row.detail, diff, age, size, stepText].filter(Boolean).join(' · ')
         return (
           <Box key={`wt:${row.path}`} flexDirection="column">
             <Box key={`line:${row.path}`} position="relative">
@@ -1573,6 +1618,7 @@ export const register: Register = on => {
                   rowArt(W, scheme, {
                     open: isOpen,
                     branch: name,
+                    mark,
                     status,
                     diff,
                     age,
@@ -1671,6 +1717,11 @@ export const register: Register = on => {
                   </Text>
                 </Button>
               </Box>
+              {mark ? (
+                <Box flexShrink={0} marginLeft={1}>
+                  <Text dimColor>{mark}</Text>
+                </Box>
+              ) : null}
               {terminal ? null : (
                 <Box display="none" hover={{ display: 'flex' }} flexShrink={0} flexDirection="row" gap={1} marginLeft={1}>
                   {latest

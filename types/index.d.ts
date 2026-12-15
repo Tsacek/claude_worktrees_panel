@@ -56,6 +56,10 @@ export type WtRow = {
   orphans?: number | null
   /** Prunable, yet the folder is still there: a delete that stopped partway. */
   leftover?: boolean
+  /** The newest unpushed commits (never pushed: since the base) as "<hash>\t<subject>", at most 20. */
+  log?: string[]
+  /** The first changed files as `git status --porcelain` lines ("XY path"), at most 20. */
+  dirty?: string[]
 }
 
 /** Why PR status is missing or incomplete, from the scan's test call to the PR host. */
