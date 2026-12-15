@@ -58,7 +58,7 @@ export type WtRow = {
   leftover?: boolean
   /** The newest unpushed commits (never pushed: since the base) as "<hash>\t<subject>", at most 20. */
   log?: string[]
-  /** The first changed files as `git status --porcelain` lines ("XY path"), at most 20. */
+  /** The first changed files as `git status --porcelain` lines ("XY path"), at most 100. */
   dirty?: string[]
 }
 

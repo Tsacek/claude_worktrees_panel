@@ -669,7 +669,7 @@ test("a row's details list its unpushed commits and changed files", async ($, on
   expect(await ui.find({ type: 'Text', text: /^Uncommitted Changes {2}3$/ })).toBeTruthy()
   expect((await ui.find({ type: 'Button', key: `file:${PR_PATH}: M src/export.ts` }))?.text).toBe('☑ modified  src/export.ts')
   expect((await ui.find({ type: 'Button', key: `file:${PR_PATH}:?? notes.txt` }))?.text).toBe('☑ new       notes.txt')
-  expect(await ui.find({ type: 'Text', text: /^and 1 more, committed with the ticked ones$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^and 1 more, not listed, which a commit here leaves out$/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -699,16 +699,12 @@ test('a row commits, pushes and reads itself again from its details', async ($, 
   await ui.press({ key: 'refresh' })
   await ui.press({ key: `row:${PR_PATH}` })
 
-  // Unticked, the new file stays out of the commit: staged with the rest, then unstaged. Git quotes a
-  // name with spaces; the pane shows and passes it plain.
+  // Unticked, the new file stays out of the commit: only the ticked ones are named. Git quotes a name
+  // with spaces; the pane shows and passes it plain.
   await ui.press({ key: `file:${PR_PATH}:?? "notes [draft].txt"` })
   expect((await ui.find({ type: 'Button', key: `file:${PR_PATH}:?? "notes [draft].txt"` }))?.text).toBe('☐ new       notes [draft].txt')
   await ui.input({ key: `msg:${PR_PATH}`, text: 'Speed up export' })
-  expect(runs).toEqual([
-    `git -C ${PR_PATH} add -A`,
-    `git -C ${PR_PATH} --literal-pathspecs reset -q -- notes [draft].txt`,
-    `git -C ${PR_PATH} commit -m Speed up export`,
-  ])
+  expect(runs).toEqual([`git -C ${PR_PATH} --literal-pathspecs commit -m Speed up export --only -- src/export.ts`])
   expect(scans.some(a => a.includes('-Only') && a.includes(PR_PATH))).toBe(true)
   expect(toasts).toContain('Committed 1 file in alex/FasterExport')
   expect(await ui.find({ type: 'Text', text: /^Uncommitted Changes/ })).toBeFalsy()
@@ -761,5 +757,14 @@ test('a commit with every listed file unticked commits nothing', async ($, on) =
   await ui.input({ key: `msg:${PR_PATH}`, text: 'Nothing' })
   expect(toasts).toEqual(['Tick a file to commit.'])
   expect(runs).toEqual([])
+
+  // Ticked again, a new file is added first; the commit names both, and only them.
+  await ui.press({ key: `file:${PR_PATH}: M src/export.ts` })
+  await ui.press({ key: `file:${PR_PATH}:?? notes.txt` })
+  await ui.input({ key: `msg:${PR_PATH}`, text: 'Both' })
+  expect(runs).toEqual([
+    `git -C ${PR_PATH} --literal-pathspecs add -- notes.txt`,
+    `git -C ${PR_PATH} --literal-pathspecs commit -m Both --only -- src/export.ts notes.txt`,
+  ])
   await ui.unmount()
 })

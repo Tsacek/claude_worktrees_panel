@@ -40,6 +40,9 @@ function Invoke-Git([string]$Dir, [string[]]$GitArgs) {
 
 # The newest commits of a range as "<hash>\t<subject>" lines, cached by the range's commit pair.
 $listMax = 20
+# Changed files listed per worktree: a commit from the panel takes only listed ones. The snapshot is
+# stored whole (4 MiB at most), and one worktree can have tens of thousands of changes.
+$fileMax = 100
 function Get-CommitLog([string]$Dir, [string]$Range, [string]$Key) {
     $k = if ($Key) { "log:$Key" } else { '' }
     $lines = if ($k) { $statCache[$k] } else { $null }
@@ -359,7 +362,7 @@ foreach ($wt in $worktrees) {
     # The changed files themselves, as porcelain lines ("XY path"): the first ones, for the details.
     $porcelain = @(Invoke-Git $dir @('-c', 'core.quotePath=false', 'status', '--porcelain', '--ignore-submodules=all') | Where-Object { $_ })
     $row.dirtyFiles = $porcelain.Count
-    $row.dirty = [object[]]@($porcelain | Select-Object -First $listMax)
+    $row.dirty = [object[]]@($porcelain | Select-Object -First $fileMax)
     if ($row.dirtyFiles -gt 0) {
         $ds = Read-ShortStat (Invoke-Git $dir @('diff', '--shortstat', '--no-renames', '--ignore-submodules=all', 'HEAD'))
         $row.dirtyIns = $ds.ins; $row.dirtyDel = $ds.del

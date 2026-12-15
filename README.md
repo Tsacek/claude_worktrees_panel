@@ -61,13 +61,13 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
   A worktree ready to remove has no step: its pick box is it. A tag after the branch marks a worktree
   no live session works in: **No session**, or **Session archived** when all of its sessions are.
   Click a line for the details: path, counts, the PR link, the uncommitted files (`modified`, `new`,
-  `deleted` and so on, the first 20), the unpushed commits (hash and subject, the newest 20), the
+  `deleted` and so on, the first 100), the unpushed commits (hash and subject, the newest 20), the
   sessions in that worktree (`+N archived` shows that row's archived ones) and
   Copy Path / Copy Branch / Show in Explorer / Open in VS Code.
 - The details act on that worktree: each changed file has a tick box, ticked to begin with; type a
-  message under them and press Enter or **Commit N Files** to commit the ticked ones, new files
-  included (`git add -A`, so `.gitignore` holds, then the unticked ones are unstaged again). Files past
-  the first 20 listed go in with the ticked ones;
+  message under them and press Enter or **Commit N Files** to commit the ticked ones and nothing else:
+  not the unticked ones, not files past the first 100 listed, not changes staged before (they stay
+  staged). New files are added with `git add`, so `.gitignore` holds;
   **Push N Commits** pushes the branch to its namesake on origin (not offered while the remote branch
   has commits this one lacks); **Refresh** reads that worktree alone again; **Remove…** opens the
   removal dialog for it. A failure stays on screen at the top of the pane. Outside the desktop app, pointing at a

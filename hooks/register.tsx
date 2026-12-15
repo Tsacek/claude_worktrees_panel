@@ -647,30 +647,30 @@ async function rowAction($: Dollar, busyText: string, path: string, work: () => 
   return !failed
 }
 
-// Commits the changes the details list, new files too, but those unticked: `git add -A` stages all that
-// .gitignore allows, then the unticked ones are unstaged again. Files past the listed ones go along.
+// Commits the listed changes left ticked and nothing else: not the unticked ones, not files past the
+// list, not what was staged before. New files are added first (.gitignore holds); `commit --only` then
+// takes the rest, deletions and both sides of a rename included, and leaves other staged changes staged.
 async function commitTicked($: Dollar, row: WtRow, message: string, unticked: string[]): Promise<void> {
   const text = message.trim()
   if (!text) {
     $.ui.toast('Write a commit message first.')
     return
   }
-  const left = unticked.filter(e => (row.dirty ?? []).includes(e))
-  const count = row.dirtyFiles - left.length
-  if (count <= 0) {
+  const picked = (row.dirty ?? []).filter(e => !unticked.includes(e))
+  if (picked.length === 0) {
     $.ui.toast('Tick a file to commit.')
     return
   }
+  const fresh = picked.filter(e => e.startsWith('??')).flatMap(pathsOf)
   const name = row.branch || row.name
   const ok = await rowAction(
     $,
     `Committing ${name}...`,
     row.path,
     async () =>
-      (await git($, row.path, ['add', '-A'])) ||
-      (left.length ? await git($, row.path, ['--literal-pathspecs', 'reset', '-q', '--', ...left.flatMap(pathsOf)]) : '') ||
-      git($, row.path, ['commit', '-m', text]),
-    `Committed ${plural(count, 'file')} in ${name}`,
+      (fresh.length ? await git($, row.path, ['--literal-pathspecs', 'add', '--', ...fresh]) : '') ||
+      git($, row.path, ['--literal-pathspecs', 'commit', '-m', text, '--only', '--', ...picked.flatMap(pathsOf)]),
+    `Committed ${plural(picked.length, 'file')} in ${name}`,
   )
   // What is left starts ticked again for the next commit.
   if (ok) await update($, viewAtom, v => ({ ...v, unticked: { ...(v.unticked ?? {}), [row.path]: [] } }))
@@ -1594,7 +1594,7 @@ export const register: Register = on => {
       const log = row.log ?? []
       const dirty = row.dirty ?? []
       const unticked = view.unticked?.[row.path] ?? []
-      const ticked = row.dirtyFiles - unticked.filter(d => dirty.includes(d)).length
+      const ticked = dirty.filter(d => !unticked.includes(d)).length
       const tick = (d: string) =>
         setView(v => {
           const cur = v.unticked?.[row.path] ?? []
@@ -1641,7 +1641,7 @@ export const register: Register = on => {
                 )
               })}
               {row.dirtyFiles > dirty.length ? (
-                <Text dimColor>{`and ${row.dirtyFiles - dirty.length} more, committed with the ticked ones`}</Text>
+                <Text dimColor>{`and ${row.dirtyFiles - dirty.length} more, not listed, which a commit here leaves out`}</Text>
               ) : null}
               {/* Enter or the button commits the ticked files. */}
               <Box marginTop={1}>
