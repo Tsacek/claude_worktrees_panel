@@ -60,10 +60,15 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
   page for the branch; every other step opens the worktree's session, the one waiting for you first.
   A worktree ready to remove has no step: its pick box is it. A tag after the branch marks a worktree
   no live session works in: **No session**, or **Session archived** when all of its sessions are.
-  Click a line for the details: path, counts, the PR link, the unpushed commits (hash and subject, the
-  newest 20), the uncommitted files (`modified`, `new`, `deleted` and so on, the first 20), the
+  Click a line for the details: path, counts, the PR link, the uncommitted files (`modified`, `new`,
+  `deleted` and so on, the first 20), the unpushed commits (hash and subject, the newest 20), the
   sessions in that worktree (`+N archived` shows that row's archived ones) and
-  Copy Path / Copy Branch / Show in Explorer / Open in VS Code. Outside the desktop app, pointing at a
+  Copy Path / Copy Branch / Show in Explorer / Open in VS Code.
+- The details act on that worktree: type a message under its changes and press Enter or
+  **Commit N Files** to commit them all, new files included (`git add -A`, so `.gitignore` holds);
+  **Push N Commits** pushes the branch to its namesake on origin (not offered while the remote branch
+  has commits this one lacks); **Refresh** reads that worktree alone again; **Remove…** opens the
+  removal dialog for it. A failure stays on screen at the top of the pane. Outside the desktop app, pointing at a
   line shows Session, Explorer and Copy buttons at its end. A narrow pane drops the line counts first,
   then the age, then the status.
 - **Colors**, at the bottom of the pane in the desktop app, draws the pane light or dark. The default,

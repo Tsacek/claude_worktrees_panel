@@ -578,6 +578,87 @@ async function refresh($: Dollar, fetch: boolean, remeasure = false, quiet = fal
   if (ok) void measureSizes($, remeasure ? (fetch ? 'all' : 'touched') : 'stale')
 }
 
+// A row's own actions (commit, push, reading it again) say what they do as "<Verb> <name>...": the
+// list is neither dimmed as for a scan nor taken for a removal, and the row's details show it.
+const ROW_BUSY = /^(Committing|Pushing|Re-reading) /
+
+// Runs git in a worktree: '' when it succeeded, else what it said.
+async function git($: Dollar, path: string, args: string[], timeoutMs = 2 * 60 * 1000): Promise<string> {
+  try {
+    // Nobody can answer a terminal prompt here: a push that needs a password fails instead of hanging.
+    const r = await $.process.run(['git', '-C', path, ...args], { timeoutMs, env: { GIT_TERMINAL_PROMPT: '0' } })
+    return r.exitCode === 0 ? '' : (r.stderr || r.stdout || `exit code ${r.exitCode}`).trim().slice(0, 600)
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
+// Reads one worktree again and puts its row in the snapshot in place of the old one; the rest stays.
+async function readOne($: Dollar, path: string): Promise<void> {
+  const repo = await $.session.repo()
+  if (!repo) return
+  const argv = psArgs(`${$.plugin.root}/scripts/collect.ps1`, ['-Repo', repo.root, '-Only', path])
+  const res = await runReporting($, argv, { cwd: await $.session.cwd(), timeoutMs: 2 * 60 * 1000 }, async () => undefined)
+  const out = res.stdout.trim()
+  if (res.code !== 0 || !out.startsWith('{')) {
+    await update($, errorAtom, () => scriptError(res, 2))
+    return
+  }
+  const row = normalize(JSON.parse(out) as WtSnapshot).worktrees[0]
+  const key = normPath(path)
+  const snap = await update($, snapshotAtom, s =>
+    s
+      ? { ...s, worktrees: row ? s.worktrees.map(r => (normPath(r.path) === key ? row : r)) : s.worktrees.filter(r => normPath(r.path) !== key) }
+      : s,
+  )
+  if (snap) await $.store.set(storeKey('snapshot', repo.root), snap)
+  if (row && notRemovable(row, await $.session.cwd(), Date.now())) await update($, selectedAtom, sel => sel.filter(p => p !== row.path))
+}
+
+// Runs a row's action, then reads that worktree again; a failure stays on screen, a success is a toast.
+async function rowAction($: Dollar, busyText: string, path: string, work: () => Promise<string>, done: string): Promise<void> {
+  if (await isBusy($)) return
+  await update($, busyAtom, () => busyText)
+  try {
+    const failed = await work()
+    await update($, errorAtom, () => (failed ? `${busyText.replace(/\.\.\.$/, '')} failed: ${failed}` : ''))
+    if (!failed && done) $.ui.toast(done)
+    await readOne($, path)
+  } catch (err) {
+    await update($, errorAtom, () => (err instanceof Error ? err.message : String(err)).slice(0, 600))
+  } finally {
+    await update($, busyAtom, () => '')
+  }
+}
+
+// Commits every change the details list, new files too: `git add -A` keeps to what .gitignore allows.
+async function commitAll($: Dollar, row: WtRow, message: string): Promise<void> {
+  const text = message.trim()
+  if (!text) {
+    $.ui.toast('Write a commit message first.')
+    return
+  }
+  const name = row.branch || row.name
+  await rowAction(
+    $,
+    `Committing ${name}...`,
+    row.path,
+    async () => (await git($, row.path, ['add', '-A'])) || git($, row.path, ['commit', '-m', text]),
+    `Committed ${plural(row.dirtyFiles, 'file')} in ${name}`,
+  )
+}
+
+// Pushes the branch to its namesake on origin, the remote branch the scan compares it with.
+function pushBranch($: Dollar, row: WtRow): Promise<void> {
+  return rowAction(
+    $,
+    `Pushing ${row.branch}...`,
+    row.path,
+    () => git($, row.path, ['push', '-u', 'origin', row.branch], 5 * 60 * 1000),
+    `Pushed ${row.branch}`,
+  )
+}
+
 // Which sizes a measurement takes: unknown and expired ones ('stale'), also those of worktrees used
 // since they were measured ('touched'), or every one ('all').
 type Remeasure = 'stale' | 'touched' | 'all'
@@ -1112,6 +1193,7 @@ export const register: Register = on => {
     const cleaning = busy.startsWith('Deleting build')
     const fetching = busy.startsWith('Fetching')
     const scanning = fetching || busy.startsWith('Refreshing')
+    const rowBusy = ROW_BUSY.test(busy)
 
     // The search filters as you type and takes the row's room; the scan buttons sit at its end. The
     // placeholder stays one word: a narrow field cuts a longer one.
@@ -1481,6 +1563,10 @@ export const register: Register = on => {
       const shown = row.sessions.filter(s => withArchived || !s.archived)
       const hidden = row.sessions.length - shown.length
       const facts = factsLine(row, now)
+      const log = row.log ?? []
+      const dirty = row.dirty ?? []
+      const canPush = !!row.branch && row.unpushed > 0 && row.status !== 'missing'
+      const working = rowBusy && busy.endsWith(` ${row.branch || row.name}...`)
       return (
         <Box
           flexDirection="column"
@@ -1499,13 +1585,38 @@ export const register: Register = on => {
               {row.path}
             </Text>
           </Box>
-          {(row.log ?? []).length > 0 ? (
+          {working ? <Text color="warning">{`⧗ ${busy}`}</Text> : null}
+          {row.dirtyFiles > 0 && row.status !== 'missing' ? (
+            <Box flexDirection="column">
+              <Text weight="semibold">
+                Uncommitted Changes
+                <Text dimColor>{`  ${row.dirtyFiles}`}</Text>
+              </Text>
+              {dirty.map(d => (
+                <Text key={`dirty:${row.path}:${d}`} wrap="truncate-middle">
+                  <Text dimColor>{`${changeOf(d.slice(0, 2)).padEnd(9)} `}</Text>
+                  <Text mono>{d.slice(3)}</Text>
+                </Text>
+              ))}
+              {row.dirtyFiles > dirty.length ? <Text dimColor>{`and ${row.dirtyFiles - dirty.length} more`}</Text> : null}
+              {/* Commits every change listed, new files too; Enter or the button commits. */}
+              <Box marginTop={1}>
+                <Input
+                  key={`msg:${row.path}`}
+                  placeholder="Commit message"
+                  submitLabel={`Commit ${plural(row.dirtyFiles, 'File')}`}
+                  onSubmit={text => commitAll($, row, text)}
+                />
+              </Box>
+            </Box>
+          ) : null}
+          {log.length > 0 || canPush ? (
             <Box flexDirection="column">
               <Text weight="semibold">
                 {row.remote ? 'Unpushed Commits' : 'Commits Never Pushed'}
                 <Text dimColor>{`  ${row.unpushed}`}</Text>
               </Text>
-              {(row.log ?? []).map(l => {
+              {log.map(l => {
                 const [hash, ...subject] = l.split('\t')
                 return (
                   <Text key={`log:${row.path}:${hash}`} wrap="truncate-end">
@@ -1514,22 +1625,14 @@ export const register: Register = on => {
                   </Text>
                 )
               })}
-              {row.unpushed > (row.log ?? []).length ? <Text dimColor>{`and ${row.unpushed - (row.log ?? []).length} more`}</Text> : null}
-            </Box>
-          ) : null}
-          {(row.dirty ?? []).length > 0 ? (
-            <Box flexDirection="column">
-              <Text weight="semibold">
-                Uncommitted Changes
-                <Text dimColor>{`  ${row.dirtyFiles}`}</Text>
-              </Text>
-              {(row.dirty ?? []).map(d => (
-                <Text key={`dirty:${row.path}:${d}`} wrap="truncate-middle">
-                  <Text dimColor>{`${changeOf(d.slice(0, 2)).padEnd(9)} `}</Text>
-                  <Text mono>{d.slice(3)}</Text>
-                </Text>
-              ))}
-              {row.dirtyFiles > (row.dirty ?? []).length ? <Text dimColor>{`and ${row.dirtyFiles - (row.dirty ?? []).length} more`}</Text> : null}
+              {row.unpushed > log.length ? <Text dimColor>{`and ${row.unpushed - log.length} more`}</Text> : null}
+              {canPush && row.behindRemote > 0 ? (
+                <Text dimColor>{`The remote branch has ${plural(row.behindRemote, 'commit')} this one lacks: pull before pushing.`}</Text>
+              ) : canPush ? (
+                <Box flexDirection="row" marginTop={1}>
+                  <Button key={`push:${row.path}`} label={`Push ${plural(row.unpushed, 'Commit')}`} onPress={() => pushBranch($, row)} />
+                </Box>
+              ) : null}
             </Box>
           ) : null}
           {shown.length > 0 || hidden > 0 ? (
@@ -1561,6 +1664,26 @@ export const register: Register = on => {
                 onPress={() => void $.process.run(['cmd.exe', '/c', 'code', row.path])}
               />
             ) : null}
+            {row.status !== 'missing' ? (
+              <Button
+                key={`one:${row.path}`}
+                label="Refresh"
+                onPress={() => rowAction($, `Re-reading ${row.branch || row.name}...`, row.path, async () => '', '')}
+              />
+            ) : null}
+            {keep ? null : (
+              // Red: it deletes. The removal dialog checks it again and lists what goes.
+              <Button
+                key={`rm:${row.path}`}
+                label="Remove…"
+                onPress={async () => {
+                  await update($, selectedAtom, () => [row.path])
+                  await openConfirm($, false)
+                }}
+              >
+                <Text color="error">Remove…</Text>
+              </Button>
+            )}
             {row.status !== 'missing' && !row.main && buildOf(sizes, row.path).obj + buildOf(sizes, row.path).bin > 0 ? (
               <Button
                 key={`clean:${row.path}`}
@@ -1802,7 +1925,7 @@ export const register: Register = on => {
 
     const query = view.search.trim()
     // Removal feedback sits where the Remove button is: under the Done header when that group is drawn.
-    const removing = !!busy && !scanning && !cleaning && busy !== QUIET_BUSY
+    const removing = !!busy && !scanning && !cleaning && !rowBusy && busy !== QUIET_BUSY
     const removalError = /^(Check|Remove) failed/.test(error) ? error : ''
     const removalPanel =
       removing || removalError || notice || confirmView || selectionBar ? (

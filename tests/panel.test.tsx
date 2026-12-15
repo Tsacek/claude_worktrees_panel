@@ -672,3 +672,68 @@ test("a row's details list its unpushed commits and changed files", async ($, on
   expect(await ui.find({ type: 'Text', text: /^and 1 more$/ })).toBeTruthy()
   await ui.unmount()
 })
+
+test('a row commits, pushes and reads itself again from its details', async ($, on) => {
+  const [pr, merged] = SNAP.worktrees
+  const dirtyPr = { ...pr!, dirty: [' M src/export.ts', '?? notes.txt'], log: ['abc1234\tSpeed up the export', 'def5678\tAdd a test'] }
+  on('session.cwd', () => ({ value: ELSEWHERE }))
+  on('session.repo', () => ({ value: { root: REPO, remote: null, internal: false, name: 'app' } }))
+  mock.store(on)
+  const clock = mock.clock(on)
+  const runs = opened(on)
+  const toasts: string[] = []
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  // The full scan finds the PR worktree with changes; reading it alone after the commit finds it clean.
+  const scans: string[][] = []
+  on('process.spawn', async function* (_$, e) {
+    scans.push([...e.argv])
+    const only = e.argv.includes('-Only')
+    const worktrees = only ? [{ ...dirtyPr, dirtyFiles: 0, dirty: [] }] : [dirtyPr, merged!]
+    if (!e.argv.some(a => a.endsWith('sizes.ps1'))) yield { stream: 'stdout' as const, text: JSON.stringify({ ...SNAP, worktrees }) }
+    return { value: { code: 0, signal: null } }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: `row:${PR_PATH}` })
+
+  await ui.input({ key: `msg:${PR_PATH}`, text: 'Speed up export' })
+  expect(runs).toContain(`git -C ${PR_PATH} add -A`)
+  expect(runs).toContain(`git -C ${PR_PATH} commit -m Speed up export`)
+  expect(scans.some(a => a.includes('-Only') && a.includes(PR_PATH))).toBe(true)
+  expect(toasts).toContain('Committed 2 files in alex/FasterExport')
+  expect(await ui.find({ type: 'Text', text: /^Uncommitted Changes/ })).toBeFalsy()
+
+  await ui.press({ key: `push:${PR_PATH}` })
+  expect(runs).toContain(`git -C ${PR_PATH} push -u origin alex/FasterExport`)
+  expect(toasts).toContain('Pushed alex/FasterExport')
+
+  const before = scans.length
+  await ui.press({ key: `one:${PR_PATH}` })
+  expect(scans.length).toBe(before + 1)
+
+  // The merged worktree can be removed from its details.
+  await ui.press({ key: 'filter:done' })
+  await ui.press({ key: `row:${MERGED_PATH}` })
+  expect(await ui.find({ type: 'Button', key: `rm:${MERGED_PATH}` })).toBeTruthy()
+  await clock.advance(11 * 60 * 1000)
+  await ui.unmount()
+})
+
+test('a commit needs a message', async ($, on) => {
+  seed(on)
+  const runs = opened(on)
+  const toasts: string[] = []
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: `row:${PR_PATH}` })
+  await ui.input({ key: `msg:${PR_PATH}`, text: '  ' })
+  expect(toasts).toEqual(['Write a commit message first.'])
+  expect(runs).toEqual([])
+  await ui.unmount()
+})

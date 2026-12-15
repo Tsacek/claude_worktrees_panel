@@ -7,7 +7,9 @@ param(
     [Parameter(Mandatory = $true)][string]$Repo,
     # Empty: the config's "base", else the remote's default branch.
     [string]$Base = '',
-    [switch]$Fetch
+    [switch]$Fetch,
+    # A worktree's path: only that one is read, for a row's Refresh. The cache keeps its other entries.
+    [string]$Only = ''
 )
 
 $ErrorActionPreference = 'Continue'
@@ -102,6 +104,7 @@ foreach ($line in (Invoke-Git $Repo @('worktree', 'list', '--porcelain'))) {
 }
 if ($cur) { $worktrees.Add($cur) }
 $mainPath = if ($worktrees.Count -gt 0) { Get-NormPath $worktrees[0].path } else { '' }
+if ($Only) { $worktrees = @($worktrees | Where-Object { (Get-NormPath $_.path) -eq (Get-NormPath $Only) }) }
 # One step per worktree, then one for the PR answers.
 $stepTotal = $worktrees.Count + 1
 Write-Step 0 $stepTotal 'reading branches and sessions'
@@ -436,6 +439,7 @@ if ($prErrors -gt 0) { $prIssue = [pscustomobject]@{ kind = 'partial'; detail = 
 try {
     $keep = @{}
     foreach ($k in $usedKeys.Keys) { $keep[$k] = $statCache[$k] }
+    if ($Only) { $keep = $statCache }
     [void](New-Item -ItemType Directory -Force -Path (Split-Path $cachePath))
     [IO.File]::WriteAllText($cachePath, (ConvertTo-Json -InputObject $keep -Compress), $utf8)
 } catch { }
