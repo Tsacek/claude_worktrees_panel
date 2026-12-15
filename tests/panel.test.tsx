@@ -667,15 +667,15 @@ test("a row's details list its unpushed commits and changed files", async ($, on
   expect(await ui.find({ type: 'Text', text: /^abc1234 {2}Speed up the export$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^and 23 more$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^Uncommitted Changes {2}3$/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /^modified {2}src\/export\.ts$/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /^new {7}notes\.txt$/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /^and 1 more$/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Button', key: `file:${PR_PATH}: M src/export.ts` }))?.text).toBe('☑ modified  src/export.ts')
+  expect((await ui.find({ type: 'Button', key: `file:${PR_PATH}:?? notes.txt` }))?.text).toBe('☑ new       notes.txt')
+  expect(await ui.find({ type: 'Text', text: /^and 1 more, committed with the ticked ones$/ })).toBeTruthy()
   await ui.unmount()
 })
 
 test('a row commits, pushes and reads itself again from its details', async ($, on) => {
   const [pr, merged] = SNAP.worktrees
-  const dirtyPr = { ...pr!, dirty: [' M src/export.ts', '?? notes.txt'], log: ['abc1234\tSpeed up the export', 'def5678\tAdd a test'] }
+  const dirtyPr = { ...pr!, dirty: [' M src/export.ts', '?? "notes [draft].txt"'], log: ['abc1234\tSpeed up the export', 'def5678\tAdd a test'] }
   on('session.cwd', () => ({ value: ELSEWHERE }))
   on('session.repo', () => ({ value: { root: REPO, remote: null, internal: false, name: 'app' } }))
   mock.store(on)
@@ -699,11 +699,18 @@ test('a row commits, pushes and reads itself again from its details', async ($, 
   await ui.press({ key: 'refresh' })
   await ui.press({ key: `row:${PR_PATH}` })
 
+  // Unticked, the new file stays out of the commit: staged with the rest, then unstaged. Git quotes a
+  // name with spaces; the pane shows and passes it plain.
+  await ui.press({ key: `file:${PR_PATH}:?? "notes [draft].txt"` })
+  expect((await ui.find({ type: 'Button', key: `file:${PR_PATH}:?? "notes [draft].txt"` }))?.text).toBe('☐ new       notes [draft].txt')
   await ui.input({ key: `msg:${PR_PATH}`, text: 'Speed up export' })
-  expect(runs).toContain(`git -C ${PR_PATH} add -A`)
-  expect(runs).toContain(`git -C ${PR_PATH} commit -m Speed up export`)
+  expect(runs).toEqual([
+    `git -C ${PR_PATH} add -A`,
+    `git -C ${PR_PATH} --literal-pathspecs reset -q -- notes [draft].txt`,
+    `git -C ${PR_PATH} commit -m Speed up export`,
+  ])
   expect(scans.some(a => a.includes('-Only') && a.includes(PR_PATH))).toBe(true)
-  expect(toasts).toContain('Committed 2 files in alex/FasterExport')
+  expect(toasts).toContain('Committed 1 file in alex/FasterExport')
   expect(await ui.find({ type: 'Text', text: /^Uncommitted Changes/ })).toBeFalsy()
 
   await ui.press({ key: `push:${PR_PATH}` })
@@ -734,6 +741,25 @@ test('a commit needs a message', async ($, on) => {
   await ui.press({ key: `row:${PR_PATH}` })
   await ui.input({ key: `msg:${PR_PATH}`, text: '  ' })
   expect(toasts).toEqual(['Write a commit message first.'])
+  expect(runs).toEqual([])
+  await ui.unmount()
+})
+
+test('a commit with every listed file unticked commits nothing', async ($, on) => {
+  const pr = { ...SNAP.worktrees[0]!, dirty: [' M src/export.ts', '?? notes.txt'] }
+  seed(on, { snap: { ...SNAP, worktrees: [pr, SNAP.worktrees[1]!] } })
+  const runs = opened(on)
+  const toasts: string[] = []
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: `row:${PR_PATH}` })
+  await ui.press({ key: `file:${PR_PATH}: M src/export.ts` })
+  await ui.press({ key: `file:${PR_PATH}:?? notes.txt` })
+  await ui.input({ key: `msg:${PR_PATH}`, text: 'Nothing' })
+  expect(toasts).toEqual(['Tick a file to commit.'])
   expect(runs).toEqual([])
   await ui.unmount()
 })

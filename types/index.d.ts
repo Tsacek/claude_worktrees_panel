@@ -123,6 +123,8 @@ export type WtView = {
   collapsed: WtGroup[]
   /** Worktree paths whose archived sessions are shown; unset in views stored before it. */
   archived?: string[]
+  /** Per worktree path, its changed files (porcelain lines) left out of the next commit. */
+  unticked?: Record<string, string[]>
 }
 
 /** Disk use of one worktree folder, links not followed. */

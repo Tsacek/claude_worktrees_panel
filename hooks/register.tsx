@@ -339,6 +339,19 @@ function sessionMark(row: WtRow): string {
 const CHANGES: Record<string, string> = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'copied', U: 'conflict', T: 'type changed', '?': 'new' }
 const changeOf = (xy: string) => CHANGES[(xy.trim() || '?')[0]!] ?? 'changed'
 
+// The paths a porcelain line names: both sides of a rename or copy, a quoted name unquoted.
+function pathsOf(entry: string): string[] {
+  const names = /^[RC]/.test(entry) ? entry.slice(3).split(' -> ') : [entry.slice(3)]
+  return names.map(p => {
+    if (!p.startsWith('"')) return p
+    try {
+      return JSON.parse(p) as string
+    } catch {
+      return p
+    }
+  })
+}
+
 function factsLine(row: WtRow, now: number): string {
   const parts: string[] = []
   if (row.commits > 0) parts.push(`${plural(row.commits, 'commit')}, +${row.ins} -${row.del} in ${row.files} files`)
@@ -616,40 +629,55 @@ async function readOne($: Dollar, path: string): Promise<void> {
 }
 
 // Runs a row's action, then reads that worktree again; a failure stays on screen, a success is a toast.
-async function rowAction($: Dollar, busyText: string, path: string, work: () => Promise<string>, done: string): Promise<void> {
-  if (await isBusy($)) return
+async function rowAction($: Dollar, busyText: string, path: string, work: () => Promise<string>, done: string): Promise<boolean> {
+  if (await isBusy($)) return false
   await update($, busyAtom, () => busyText)
+  let failed = ''
   try {
-    const failed = await work()
+    failed = await work()
     await update($, errorAtom, () => (failed ? `${busyText.replace(/\.\.\.$/, '')} failed: ${failed}` : ''))
     if (!failed && done) $.ui.toast(done)
     await readOne($, path)
   } catch (err) {
-    await update($, errorAtom, () => (err instanceof Error ? err.message : String(err)).slice(0, 600))
+    failed = (err instanceof Error ? err.message : String(err)).slice(0, 600)
+    await update($, errorAtom, () => failed)
   } finally {
     await update($, busyAtom, () => '')
   }
+  return !failed
 }
 
-// Commits every change the details list, new files too: `git add -A` keeps to what .gitignore allows.
-async function commitAll($: Dollar, row: WtRow, message: string): Promise<void> {
+// Commits the changes the details list, new files too, but those unticked: `git add -A` stages all that
+// .gitignore allows, then the unticked ones are unstaged again. Files past the listed ones go along.
+async function commitTicked($: Dollar, row: WtRow, message: string, unticked: string[]): Promise<void> {
   const text = message.trim()
   if (!text) {
     $.ui.toast('Write a commit message first.')
     return
   }
+  const left = unticked.filter(e => (row.dirty ?? []).includes(e))
+  const count = row.dirtyFiles - left.length
+  if (count <= 0) {
+    $.ui.toast('Tick a file to commit.')
+    return
+  }
   const name = row.branch || row.name
-  await rowAction(
+  const ok = await rowAction(
     $,
     `Committing ${name}...`,
     row.path,
-    async () => (await git($, row.path, ['add', '-A'])) || git($, row.path, ['commit', '-m', text]),
-    `Committed ${plural(row.dirtyFiles, 'file')} in ${name}`,
+    async () =>
+      (await git($, row.path, ['add', '-A'])) ||
+      (left.length ? await git($, row.path, ['--literal-pathspecs', 'reset', '-q', '--', ...left.flatMap(pathsOf)]) : '') ||
+      git($, row.path, ['commit', '-m', text]),
+    `Committed ${plural(count, 'file')} in ${name}`,
   )
+  // What is left starts ticked again for the next commit.
+  if (ok) await update($, viewAtom, v => ({ ...v, unticked: { ...(v.unticked ?? {}), [row.path]: [] } }))
 }
 
 // Pushes the branch to its namesake on origin, the remote branch the scan compares it with.
-function pushBranch($: Dollar, row: WtRow): Promise<void> {
+function pushBranch($: Dollar, row: WtRow): Promise<boolean> {
   return rowAction(
     $,
     `Pushing ${row.branch}...`,
@@ -1565,6 +1593,13 @@ export const register: Register = on => {
       const facts = factsLine(row, now)
       const log = row.log ?? []
       const dirty = row.dirty ?? []
+      const unticked = view.unticked?.[row.path] ?? []
+      const ticked = row.dirtyFiles - unticked.filter(d => dirty.includes(d)).length
+      const tick = (d: string) =>
+        setView(v => {
+          const cur = v.unticked?.[row.path] ?? []
+          return { ...v, unticked: { ...(v.unticked ?? {}), [row.path]: cur.includes(d) ? cur.filter(x => x !== d) : [...cur, d] } }
+        })
       const canPush = !!row.branch && row.unpushed > 0 && row.status !== 'missing'
       const working = rowBusy && busy.endsWith(` ${row.branch || row.name}...`)
       return (
@@ -1592,20 +1627,29 @@ export const register: Register = on => {
                 Uncommitted Changes
                 <Text dimColor>{`  ${row.dirtyFiles}`}</Text>
               </Text>
-              {dirty.map(d => (
-                <Text key={`dirty:${row.path}:${d}`} wrap="truncate-middle">
-                  <Text dimColor>{`${changeOf(d.slice(0, 2)).padEnd(9)} `}</Text>
-                  <Text mono>{d.slice(3)}</Text>
-                </Text>
-              ))}
-              {row.dirtyFiles > dirty.length ? <Text dimColor>{`and ${row.dirtyFiles - dirty.length} more`}</Text> : null}
-              {/* Commits every change listed, new files too; Enter or the button commits. */}
+              {/* Each file ticked goes into the commit; untick one to leave it out. */}
+              {dirty.map(d => {
+                const isTicked = !unticked.includes(d)
+                return (
+                  <Button key={`file:${row.path}:${d}`} plain onPress={() => tick(d)}>
+                    <Text color={isTicked ? 'suggestion' : 'inactive'}>{`${box(isTicked)} `}</Text>
+                    <Text dimColor>{`${changeOf(d.slice(0, 2)).padEnd(9)} `}</Text>
+                    <Text mono dimColor={!isTicked} wrap="truncate-middle">
+                      {pathsOf(d).join(' → ')}
+                    </Text>
+                  </Button>
+                )
+              })}
+              {row.dirtyFiles > dirty.length ? (
+                <Text dimColor>{`and ${row.dirtyFiles - dirty.length} more, committed with the ticked ones`}</Text>
+              ) : null}
+              {/* Enter or the button commits the ticked files. */}
               <Box marginTop={1}>
                 <Input
                   key={`msg:${row.path}`}
                   placeholder="Commit message"
-                  submitLabel={`Commit ${plural(row.dirtyFiles, 'File')}`}
-                  onSubmit={text => commitAll($, row, text)}
+                  submitLabel={`Commit ${plural(ticked, 'File')}`}
+                  onSubmit={text => commitTicked($, row, text, unticked)}
                 />
               </Box>
             </Box>

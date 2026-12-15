@@ -64,8 +64,10 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
   `deleted` and so on, the first 20), the unpushed commits (hash and subject, the newest 20), the
   sessions in that worktree (`+N archived` shows that row's archived ones) and
   Copy Path / Copy Branch / Show in Explorer / Open in VS Code.
-- The details act on that worktree: type a message under its changes and press Enter or
-  **Commit N Files** to commit them all, new files included (`git add -A`, so `.gitignore` holds);
+- The details act on that worktree: each changed file has a tick box, ticked to begin with; type a
+  message under them and press Enter or **Commit N Files** to commit the ticked ones, new files
+  included (`git add -A`, so `.gitignore` holds, then the unticked ones are unstaged again). Files past
+  the first 20 listed go in with the ticked ones;
   **Push N Commits** pushes the branch to its namesake on origin (not offered while the remote branch
   has commits this one lacks); **Refresh** reads that worktree alone again; **Remove…** opens the
   removal dialog for it. A failure stays on screen at the top of the pane. Outside the desktop app, pointing at a
