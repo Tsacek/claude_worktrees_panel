@@ -82,10 +82,13 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
 - The last line shows the plugin's version, and **Update to X** when a newer one is on GitHub, which
   the pane asks at most once an hour. The button installs it; send `/reload-plugins` to load it in this
   session, or restart the app.
-- A button pressed while another action runs says so in a toast.
+- While an action runs (a removal, deleting build output, a commit, a push, a discard) the line under the
+  title says what it does and how far it is, the worktrees it works on say so at their end, and the rest
+  is greyed out, since only one action runs at a time. During a scan nothing is greyed out; a button that
+  has to wait says so in a toast.
 - **↻ Refresh** re-reads local refs and measures again the worktrees used since their last measurement;
-  **⇣ Fetch** runs `git fetch origin --prune` first and measures every size again. A progress bar shows how far a scan is; the old list stays until the
-  new one arrives.
+  **⇣ Fetch** runs `git fetch origin --prune` first and measures every size again. A progress bar shows
+  how far a scan is; the old list stays until the new one arrives.
 - **The widget** (on by default; the option is at the bottom of the pane) shows `2 need you`,
   `3 in review`, `6 ready to remove · 41 GB` above the prompt of every session in a git repository.
 - While the pane or widget is shown, it refreshes every 10 minutes in the background, leaving the list
@@ -132,19 +135,22 @@ The host comes from the `origin` remote URL:
 
 ## Removing worktrees
 
-- **Remove All N…** (red) on the Ready to Remove header, or tick worktrees and **Remove N Selected…**.
+- **Remove All N…** (red) on the Ready to Remove header, or tick worktrees and press **Remove N…** at the
+  end of one of them (**Remove N Selected…** outside the desktop app, or when the ticked ones are out of
+  sight).
   Worktrees with uncommitted changes, commits on no branch, a session active in the last 15 minutes,
   the main checkout and the session's own worktree cannot be picked (their dim box says why on hover or
   a press, and the details say it too).
 - A worktree with unpushed commits can be removed, though **Remove All** never takes it. The dialog
   warns in red that those commits are only on this computer. Its local branch is always kept, whatever
   the branch option says, and the result says how to open it again (`git worktree add`).
-- The dialog first checks each worktree with `scripts/remove-worktrees.ps1 -DryRun` and lists what will
-  be removed or skipped, with the space it frees. Options: delete the local branches, discard edits
-  inside submodules, archive their sessions.
+- The dialog opens under the line it was asked on. It first checks each worktree with
+  `scripts/remove-worktrees.ps1 -DryRun` and lists what will be removed or skipped, with the space it
+  frees. Options: delete the local branches, discard edits inside submodules, archive their sessions.
 - Removal runs the config's `beforeRemove`, then unlinks every junction and symlink inside the worktree
   without following it, and runs `git worktree remove`. `--force` is used only when git refuses because
-  of submodules, after the check found nothing but ignored files to lose.
+  of submodules, after the check found nothing but ignored files to lose. What was removed leaves the list
+  at once, without a new scan.
 
 ## Deleting build output
 
@@ -165,9 +171,11 @@ Session data comes from the desktop app's session records under `%LOCALAPPDATA%\
 opens through its `claude://` app link. `scripts/sizes.ps1` measures each worktree after a scan,
 skipping junctions and symlinks; sizes are kept for an hour in the mod's store. The scripts report their
 steps as `@progress <done> <total> <what>` lines on stderr, which the panel shows as progress bars.
-In the desktop app, `hooks/art.ts` draws each part of the pane as an SVG strip at the pane's width; a
+In the desktop app, `hooks/art.ts` draws each part of the pane as an SVG strip as wide as its slot; a
 Button around a strip makes it pressable, and small strips laid over a row's ends are its pick box and
-its step.
+its step. The app asks for the whole pane again on every scroll step and gives each changed picture a new
+element, so a strip carries only the styles it uses, always has its height set, and changes only when its
+data does: greying out lays a cover over the strips instead of drawing them again.
 
 ## Development
 

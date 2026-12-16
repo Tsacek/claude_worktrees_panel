@@ -12,10 +12,12 @@ import {
   headerArt,
   pillArt,
   PICK_W,
+  ROW_H,
   rowArt,
   segmentArt,
   stepArt,
   storageArt,
+  veilArt,
   type Scheme,
   type Tone,
 } from './art'
@@ -180,6 +182,8 @@ const TINTS: Record<string, string> = {
 const CELL = '#8887801A'
 const TRACK = '#88878026'
 const RAISED = '#88878040'
+// A script's steps reach the pane at most this often: each one draws the pane again.
+const STEP_MS = 400
 
 // Set once the pane or its widget has drawn in this module's life: background refresh runs only then.
 let paneSeen = false
@@ -504,6 +508,7 @@ async function runReporting(
   let stdout = ''
   let stderr = ''
   let pending = ''
+  let shownAt = -Infinity
   let code: number | null = null
   try {
     for (;;) {
@@ -521,8 +526,11 @@ async function runReporting(
         const line = pending.slice(0, i).replace(/\r$/, '')
         pending = pending.slice(i + 1)
         const m = /^@progress (\d+) (\d+) ?(.*)$/.exec(line)
-        if (m) await onStep({ value: Number(m[1]), max: Number(m[2]), text: m[3] ?? '' })
-        else stderr += `${line}\n`
+        if (!m) stderr += `${line}\n`
+        else if (Date.now() - shownAt >= STEP_MS) {
+          shownAt = Date.now()
+          await onStep({ value: Number(m[1]), max: Number(m[2]), text: m[3] ?? '' })
+        }
       }
     }
   } finally {
@@ -608,8 +616,8 @@ async function refresh($: Dollar, fetch: boolean, remeasure = false, quiet = fal
   if (ok) void measureSizes($, remeasure ? (fetch ? 'all' : 'touched') : 'stale')
 }
 
-// A row's own actions (commit, push, reading it again) say what they do as "<Verb> <name>...": the
-// list is neither dimmed as for a scan nor taken for a removal, and the row's details show it.
+// A row's own actions (commit, push, reading it again) say what they do as "<Verb> <name>...": that is
+// taken neither for a scan nor for a removal, and the row and its details show it.
 // Installing an update is no removal either.
 const ROW_BUSY = /^(Committing|Discarding|Pushing|Re-reading|Installing) /
 
@@ -622,6 +630,14 @@ async function git($: Dollar, path: string, args: string[], timeoutMs = 2 * 60 *
   } catch (err) {
     return err instanceof Error ? err.message : String(err)
   }
+}
+
+// Changes the last scan in place and shares it. Other sessions take a snapshot only when it is newer: a
+// millisecond makes it so, and the age it shows stays the scan's.
+async function patchSnapshot($: Dollar, change: (s: WtSnapshot) => WtSnapshot): Promise<void> {
+  const repo = await $.session.repo()
+  const snap = await update($, snapshotAtom, s => (s ? { ...change(s), generatedAt: s.generatedAt + 1 } : s))
+  if (repo && snap) await $.store.set(storeKey('snapshot', repo.root), snap)
 }
 
 // Reads one worktree again and puts its row in the snapshot in place of the old one; the rest stays.
@@ -637,12 +653,10 @@ async function readOne($: Dollar, path: string): Promise<void> {
   }
   const row = normalize(JSON.parse(out) as WtSnapshot).worktrees[0]
   const key = normPath(path)
-  const snap = await update($, snapshotAtom, s =>
-    s
-      ? { ...s, worktrees: row ? s.worktrees.map(r => (normPath(r.path) === key ? row : r)) : s.worktrees.filter(r => normPath(r.path) !== key) }
-      : s,
-  )
-  if (snap) await $.store.set(storeKey('snapshot', repo.root), snap)
+  await patchSnapshot($, s => ({
+    ...s,
+    worktrees: row ? s.worktrees.map(r => (normPath(r.path) === key ? row : r)) : s.worktrees.filter(r => normPath(r.path) !== key),
+  }))
   if (row && notRemovable(row, await $.session.cwd(), Date.now())) await update($, selectedAtom, sel => sel.filter(p => p !== row.path))
 }
 
@@ -889,6 +903,17 @@ async function runRemoval(
   }
 }
 
+// Scrolls the pane to a button of a dialog just opened, once the app has drawn it. A surface that cannot
+// leaves the pane where it is.
+async function reveal($: Dollar, key: string): Promise<void> {
+  try {
+    for (let i = 0; i < 10; i++) {
+      await $.clock.sleep(150)
+      if (!(await $.ui.scroll({ to: { key }, in: PANE })).deny) return
+    }
+  } catch {}
+}
+
 // Opens the remove dialog: judges every picked worktree first, so the dialog shows what will happen.
 async function openConfirm($: Dollar, discardSubmodules: boolean): Promise<void> {
   if (await isBusy($)) return
@@ -924,6 +949,7 @@ async function openConfirm($: Dollar, discardSubmodules: boolean): Promise<void>
       archiveSessions: prev?.archiveSessions ?? false,
     }))
     await update($, errorAtom, () => '')
+    void reveal($, 'cancel-remove')
   } catch (err) {
     await update($, errorAtom, () => `Check failed: ${err instanceof Error ? err.message : String(err)}`)
   } finally {
@@ -939,9 +965,12 @@ async function confirmRemoval($: Dollar): Promise<void> {
   await update($, busyAtom, () => `Removing ${plural(go.length, 'worktree')}...`)
   $.ui.toast(`Removing ${plural(go.length, 'worktree')}...`)
   const lines: string[] = []
+  let allGone = false
   try {
     const items = go.map(i => ({ path: i.path, branch: i.branch, branchAction: c.deleteBranches ? i.branchAction : 'none' }))
     const results = await runRemoval($, items, { dryRun: false, discardSubmodules: c.discardSubmodules })
+    const gone = new Set(results.filter(r => r.removed).map(r => normPath(r.path)))
+    allGone = gone.size === go.length
     let removed = 0
     let branches = 0
     let freed = 0
@@ -963,8 +992,7 @@ async function confirmRemoval($: Dollar): Promise<void> {
     }
     let archived = 0
     if (c.archiveSessions) {
-      const done = new Set(results.filter(r => r.removed).map(r => normPath(r.path)))
-      for (const i of go.filter(x => done.has(normPath(x.path)))) {
+      for (const i of go.filter(x => gone.has(normPath(x.path)))) {
         for (const id of i.sessionIds) {
           try {
             await $.tool.call({
@@ -985,6 +1013,12 @@ async function confirmRemoval($: Dollar): Promise<void> {
       (branches ? `, deleted ${plural(branches, 'branch', 'branches')}` : '') +
       (archived ? `, archived ${plural(archived, 'session')}` : '') +
       '.'
+    // What is gone leaves the list now; a new scan would take seconds to say the same.
+    await patchSnapshot($, s => ({
+      ...s,
+      worktrees: s.worktrees.filter(r => !gone.has(normPath(r.path))),
+      disk: s.disk ? { ...s.disk, free: s.disk.free + freed } : s.disk,
+    }))
     await update($, noticeAtom, () => [summary, ...lines].join('\n'))
     await update($, confirmAtom, () => null)
     await update($, selectedAtom, () => [])
@@ -994,7 +1028,8 @@ async function confirmRemoval($: Dollar): Promise<void> {
   } finally {
     await update($, busyAtom, () => '')
   }
-  await refresh($, false)
+  // One that stayed may be half deleted: only a scan tells.
+  if (!allGone) await refresh($, false, false, true)
 }
 
 // Shared across sessions through $.store: only refresh when nobody did recently.
@@ -1161,9 +1196,13 @@ export const register: Register = on => {
     // The desktop app draws the pane as SVG strips (art.ts). Elsewhere a Button around a picture draws its
     // label alone, so the other surfaces keep the plain elements.
     const art = e.surface === 'desktop' && !!Svg
-    const W = Math.max(360, Math.round(e.props.bodyColumns * CELL_PX))
-    const pic = (source: string, alt: string, width?: number) =>
-      Svg ? <Svg source={source} alt={alt} width={width} /> : null
+    const W = Math.max(280, Math.floor(e.props.bodyColumns * CELL_PX))
+    // A picture without a width of its own fills its slot: it asks for more than there is, in coarse steps
+    // so that a resize seldom changes it. The height is always set: the app gives a changed picture a new
+    // element, flat until it has loaded, and the list would collapse and the pane jump to its top.
+    const slotW = Math.ceil((W * 1.5) / 500) * 500
+    const pic = (source: string, alt: string, width = slotW) =>
+      Svg ? <Svg source={source} alt={alt} width={width} height={Number(/ height="(\d+)"/.exec(source)![1])} /> : null
     const snap = await read($, snapshotAtom)
     const busy = await read($, busyAtom)
     const sizes = await read($, sizesAtom)
@@ -1323,11 +1362,26 @@ export const register: Register = on => {
       $.ui.toast(`Copied ${text}`)
     }
 
-    // While a scan runs the old list stays, dimmed, under a progress bar.
+    // While a scan runs the old list stays, under a progress bar; outside the desktop app it is dimmed.
     const cleaning = busy.startsWith('Deleting build')
     const fetching = busy.startsWith('Fetching')
     const scanning = fetching || busy.startsWith('Refreshing')
     const rowBusy = ROW_BUSY.test(busy)
+    const removing = !!busy && !scanning && !cleaning && !rowBusy && busy !== QUIET_BUSY
+    // While an action runs no other can start: all it does not concern is greyed out. On the desktop a
+    // cover does it, which takes the presses too and leaves the pictures under it as they are.
+    const locked = cleaning || removing || rowBusy
+    const veil = (node: ReturnType<typeof Box> | null) =>
+      art && locked && node ? (
+        <Box position="relative" flexDirection="column">
+          {node}
+          <Box position="absolute" top={0} bottom={0} left={0} right={0} overflow="hidden">
+            {pic(veilArt(scheme), '')}
+          </Box>
+        </Box>
+      ) : (
+        node
+      )
 
     // The search filters as you type and takes the row's room; the scan buttons sit at its end. The
     // placeholder stays one word: a narrow field cuts a longer one.
@@ -1358,9 +1412,21 @@ export const register: Register = on => {
         (sizing ? ` · measuring sizes${sizeProgress ? ` ${sizeProgress.value} of ${sizeProgress.max}` : '...'}` : '') +
         (snap.prEnabled ? '' : ' · no PR data')
       : ''
-    const subtitle = !snap ? null : art ? (
-      pic(headerArt(W, scheme, { title: TITLE, subtitle: subtitleText }), `${TITLE}: ${subtitleText}`)
-    ) : (
+    const doing =
+      scanning || locked
+        ? `⧗ ${busy.replace(/\.+$/, '…')}${progress ? ` ${progress.value} of ${progress.max}${progress.text ? ` · ${progress.text}` : ''}` : ''}` +
+          (scanning && snap ? ` · the list is from ${agoText(snap.generatedAt, now)}` : '')
+        : ''
+    const subtitle = art && (snap || doing) ? (
+      pic(
+        headerArt(W, scheme, {
+          title: TITLE,
+          subtitle: doing || subtitleText,
+          share: doing ? (progress ? progress.value / Math.max(1, progress.max) : 0) : undefined,
+        }),
+        `${TITLE}: ${doing || subtitleText}`,
+      )
+    ) : !snap ? null : (
       <Text dimColor>{subtitleText}</Text>
     )
 
@@ -1461,14 +1527,28 @@ export const register: Register = on => {
       <Text dimColor>No data yet.</Text>
     )
 
+    const query = view.search.trim()
+    // The groups drawn, with the rows each shows.
+    const shownGroups = GROUPS.filter(g => inFilter(g.id, view.filter))
+      .map(g => ({
+        g,
+        list: (byGroup.get(g.id) ?? []).filter(r => matches(r, query)),
+        folded: !query && view.filter === 'all' && view.collapsed.includes(g.id),
+      }))
+      .filter(x => x.list.length > 0)
+    const drawn = new Set(shownGroups.flatMap(x => (x.folded ? [] : x.list.map(r => r.path))))
+    // The removal's dialog, progress and result sit where it was asked for: under that row, else under the
+    // Ready to Remove heading, else above the list.
+    const panelRow = view.at && drawn.has(view.at) ? view.at : ''
+    // On the desktop each picked row offers the removal at its own end; the bar is for picks out of sight.
     const selectionBar =
-      selected.length > 0 ? (
+      selected.length > 0 && !(art && selected.some(p => drawn.has(p))) ? (
         <Box flexDirection="row" gap={1} flexWrap="wrap">
           <Button
             key="remove"
             variant="primary"
             label={`Remove ${selected.length} Selected${withBytes(bytesOf(selected))}…`}
-            onPress={() => void openConfirm($, false)}
+            onPress={() => askRemoval(selected, '')}
           />
           <Button key="pick-none" label="Clear Selection" onPress={() => update($, selectedAtom, () => [])} />
         </Box>
@@ -1486,13 +1566,15 @@ export const register: Register = on => {
         risk: keep === 'session active' || keep === 'this session' ? keep : '',
       }
     }
-    const openClean = (origin: string, list: WtRow[]) =>
-      update($, cleanAtom, prev => ({
+    const openClean = async (origin: string, list: WtRow[]) => {
+      await update($, cleanAtom, prev => ({
         origin,
         items: list.map(cleanItemOf),
         includeBin: prev?.includeBin ?? false,
         result: '',
       }))
+      void reveal($, 'clean-cancel')
+    }
     // The dialog, its progress or its result, drawn where it was opened from.
     const cleanView = (origin: string) => {
       if (!clean || clean.origin !== origin) return null
@@ -1590,28 +1672,32 @@ export const register: Register = on => {
     const storageCard =
       art && snap ? (
         <Box flexDirection="column">
-          {pic(
-            storageArt(W, scheme, {
-              lead: `${plural(rows.length, 'worktree')}${totalBytes ? ` ${rows.length === 1 ? 'uses' : 'use'} ` : ''}`,
-              strong: totalBytes ? fmtBytes(totalBytes) : '',
-              rest: diskText,
-              parts: barGroups.map(g => ({ tone: g.id, title: g.title, bytes: g.bytes, label: fmtBytes(g.bytes) })),
-              roundBottom: buildTotal <= 0,
-            }),
-            `${plural(rows.length, 'worktree')}${usage}${diskText}${barGroups.map(g => `; ${g.title} ${fmtBytes(g.bytes)}`).join('')}`,
+          {veil(
+            pic(
+              storageArt(W, scheme, {
+                lead: `${plural(rows.length, 'worktree')}${totalBytes ? ` ${rows.length === 1 ? 'uses' : 'use'} ` : ''}`,
+                strong: totalBytes ? fmtBytes(totalBytes) : '',
+                rest: diskText,
+                parts: barGroups.map(g => ({ tone: g.id, title: g.title, bytes: g.bytes, label: fmtBytes(g.bytes) })),
+                roundBottom: buildTotal <= 0,
+              }),
+              `${plural(rows.length, 'worktree')}${usage}${diskText}${barGroups.map(g => `; ${g.title} ${fmtBytes(g.bytes)}`).join('')}`,
+            ),
           )}
-          {buildTotal > 0 ? (
-            <Box key="build" position="relative">
-              {pic(buildArt(W, scheme, { lead: 'Build output', rest: buildText, reserve: idlePill?.width ?? 0 }), `Build output${buildText}`)}
-              {idlePill ? (
-                <Box position="absolute" right={0} top={0}>
-                  <Button key="clean-idle" plain label={idleLabel} onPress={() => openClean('all', idleCleanable)}>
-                    {pic(idlePill.svg, idleLabel, idlePill.width)}
-                  </Button>
-                </Box>
-              ) : null}
-            </Box>
-          ) : null}
+          {buildTotal > 0
+            ? veil(
+                <Box key="build" position="relative">
+                  {pic(buildArt(W, scheme, { lead: 'Build output', rest: buildText, reserve: idlePill?.width ?? 0 }), `Build output${buildText}`)}
+                  {idlePill ? (
+                    <Box position="absolute" right={0} top={0}>
+                      <Button key="clean-idle" plain label={idleLabel} onPress={() => openClean('all', idleCleanable)}>
+                        {pic(idlePill.svg, idleLabel, idlePill.width)}
+                      </Button>
+                    </Box>
+                  ) : null}
+                </Box>,
+              )
+            : null}
           {cleanView('all')}
         </Box>
       ) : (
@@ -1688,7 +1774,14 @@ export const register: Register = on => {
               onPress={() => void confirmRemoval($)}
             />
           ) : null}
-          <Button key="cancel-remove" label="Cancel" onPress={() => update($, confirmAtom, () => null)} />
+          <Button
+            key="cancel-remove"
+            label="Cancel"
+            onPress={async () => {
+              await setView(v => ({ ...v, at: '' }))
+              await update($, confirmAtom, () => null)
+            }}
+          />
         </Box>
       </Box>
     ) : null
@@ -1704,6 +1797,21 @@ export const register: Register = on => {
           </Button>
         </Box>
       )
+    }
+
+    // Opens the removal dialog for these worktrees, at the row it was asked on ('' for the group's heading).
+    const askRemoval = async (paths: string[], at: string) => {
+      if (await isBusy($)) return
+      await setView(v => ({ ...v, at }))
+      await update($, selectedAtom, () => paths)
+      await openConfirm($, false)
+    }
+    // What runs on a row now, '' for nothing.
+    const actingOn = (row: WtRow): string => {
+      if (removing && busy.startsWith('Removing')) return confirm?.items.some(i => i.ok && i.path === row.path) ? '⧗ removing…' : ''
+      if (removing) return selected.includes(row.path) ? '⧗ checking…' : ''
+      if (cleaning) return clean?.items.some(i => i.path === row.path) ? '⧗ deleting…' : ''
+      return rowBusy && busy.endsWith(` ${row.branch || row.name}...`) ? `⧗ ${busy.split(' ')[0]!.toLowerCase()}…` : ''
     }
 
     const details = (row: WtRow, keep: string) => {
@@ -1731,155 +1839,156 @@ export const register: Register = on => {
               { paddingLeft: 7, paddingRight: 2, paddingY: 1, backgroundColor: fill(CELL) }
             : { marginLeft: 2, paddingX: 1, backgroundColor: tint('subtle') })}
         >
-          <Box flexDirection="column">
-            {facts ? <Text dimColor>{facts}</Text> : null}
-            {row.pr ? <Link href={row.pr.url} label={`PR ${row.pr.id} · ${row.pr.title} (${row.pr.status})`} /> : null}
-            {row.status === 'detached' ? <Text dimColor>{detachedText(row)}</Text> : null}
-            {keep && keep !== 'main checkout' ? <Text dimColor>{`kept from cleanup: ${keep}`}</Text> : null}
-            <Text dimColor mono>
-              {row.path}
-            </Text>
-          </Box>
           {working ? <Text color="warning">{`⧗ ${busy}`}</Text> : null}
-          {row.dirtyFiles > 0 && row.status !== 'missing' ? (
-            <Box flexDirection="column">
-              <Text weight="semibold">
-                Uncommitted Changes
-                <Text dimColor>{`  ${row.dirtyFiles}`}</Text>
-              </Text>
-              {/* Commit and Discard take the ticked files; untick one to leave it out. */}
-              {dirty.map(d => {
-                const isTicked = !unticked.includes(d)
-                return (
-                  <Button key={`file:${row.path}:${d}`} plain onPress={() => tick(d)}>
-                    <Text color={isTicked ? 'suggestion' : 'inactive'}>{`${box(isTicked)} `}</Text>
-                    <Text dimColor>{`${changeOf(d.slice(0, 2)).padEnd(9)} `}</Text>
-                    <Text mono dimColor={!isTicked} wrap="truncate-middle">
-                      {pathsOf(d).join(' → ')}
-                    </Text>
-                  </Button>
-                )
-              })}
-              {row.dirtyFiles > dirty.length ? (
-                <Text dimColor>{`and ${row.dirtyFiles - dirty.length} more, not listed, which Commit and Discard leave out`}</Text>
+          {veil(
+            <Box flexDirection="column" gap={1}>
+              <Box flexDirection="column">
+                {facts ? <Text dimColor>{facts}</Text> : null}
+                {row.pr ? <Link href={row.pr.url} label={`PR ${row.pr.id} · ${row.pr.title} (${row.pr.status})`} /> : null}
+                {row.status === 'detached' ? <Text dimColor>{detachedText(row)}</Text> : null}
+                {keep && keep !== 'main checkout' ? <Text dimColor>{`kept from cleanup: ${keep}`}</Text> : null}
+                <Text dimColor mono>
+                  {row.path}
+                </Text>
+              </Box>
+              {row.dirtyFiles > 0 && row.status !== 'missing' ? (
+                <Box flexDirection="column">
+                  <Text weight="semibold">
+                    Uncommitted Changes
+                    <Text dimColor>{`  ${row.dirtyFiles}`}</Text>
+                  </Text>
+                  {/* Commit and Discard take the ticked files; untick one to leave it out. */}
+                  {dirty.map(d => {
+                    const isTicked = !unticked.includes(d)
+                    return (
+                      <Button key={`file:${row.path}:${d}`} plain onPress={() => tick(d)}>
+                        <Text color={isTicked ? 'suggestion' : 'inactive'}>{`${box(isTicked)} `}</Text>
+                        <Text dimColor>{`${changeOf(d.slice(0, 2)).padEnd(9)} `}</Text>
+                        <Text mono dimColor={!isTicked} wrap="truncate-middle">
+                          {pathsOf(d).join(' → ')}
+                        </Text>
+                      </Button>
+                    )
+                  })}
+                  {row.dirtyFiles > dirty.length ? (
+                    <Text dimColor>{`and ${row.dirtyFiles - dirty.length} more, not listed, which Commit and Discard leave out`}</Text>
+                  ) : null}
+                  {/* Enter or the button commits the ticked files. */}
+                  <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center" marginTop={1}>
+                    <Input
+                      key={`msg:${row.path}`}
+                      placeholder="Commit message"
+                      submitLabel={`Commit ${plural(picked.length, 'File')}`}
+                      onSubmit={text => commitTicked($, row, text, unticked)}
+                    />
+                    {picked.length > 0 && view.discard !== row.path ? (
+                      <Button
+                        key={`discard:${row.path}`}
+                        label={`Discard ${plural(picked.length, 'File')}…`}
+                        onPress={() => setView(v => ({ ...v, discard: row.path }))}
+                      >
+                        <Text color="error">{`Discard ${plural(picked.length, 'File')}…`}</Text>
+                      </Button>
+                    ) : null}
+                  </Box>
+                  {picked.length > 0 && view.discard === row.path ? (
+                    <Box flexDirection="column" marginTop={1}>
+                      <Text>{discardText(picked)}</Text>
+                      <Box flexDirection="row" gap={1}>
+                        <Button
+                          key={`discard-yes:${row.path}`}
+                          label={`Discard ${plural(picked.length, 'File')}`}
+                          onPress={() => discardTicked($, row, picked)}
+                        >
+                          <Text color="error">{`Discard ${plural(picked.length, 'File')}`}</Text>
+                        </Button>
+                        <Button key={`discard-no:${row.path}`} label="Cancel" onPress={() => setView(v => ({ ...v, discard: '' }))} />
+                      </Box>
+                    </Box>
+                  ) : null}
+                </Box>
               ) : null}
-              {/* Enter or the button commits the ticked files. */}
-              <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center" marginTop={1}>
-                <Input
-                  key={`msg:${row.path}`}
-                  placeholder="Commit message"
-                  submitLabel={`Commit ${plural(picked.length, 'File')}`}
-                  onSubmit={text => commitTicked($, row, text, unticked)}
-                />
-                {picked.length > 0 && view.discard !== row.path ? (
+              {log.length > 0 || canPush ? (
+                <Box flexDirection="column">
+                  <Text weight="semibold">
+                    {row.remote ? 'Unpushed Commits' : 'Commits Never Pushed'}
+                    <Text dimColor>{`  ${row.unpushed}`}</Text>
+                  </Text>
+                  {log.map(l => {
+                    const [hash, ...subject] = l.split('\t')
+                    return (
+                      <Text key={`log:${row.path}:${hash}`} wrap="truncate-end">
+                        <Text dimColor mono>{`${hash}  `}</Text>
+                        {subject.join('\t')}
+                      </Text>
+                    )
+                  })}
+                  {row.unpushed > log.length ? <Text dimColor>{`and ${row.unpushed - log.length} more`}</Text> : null}
+                  {canPush && row.behindRemote > 0 ? (
+                    <Text dimColor>{`The remote branch has ${plural(row.behindRemote, 'commit')} this one lacks: pull before pushing.`}</Text>
+                  ) : canPush ? (
+                    <Box flexDirection="row" marginTop={1}>
+                      <Button key={`push:${row.path}`} label={`Push ${plural(row.unpushed, 'Commit')}`} onPress={() => pushBranch($, row)} />
+                    </Box>
+                  ) : null}
+                </Box>
+              ) : null}
+              {shown.length > 0 || hidden > 0 ? (
+                <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center">
+                  {shown.map(sessionButton)}
+                  {hidden > 0 ? (
+                    <Button
+                      key={`arch:${row.path}`}
+                      plain
+                      dimColor
+                      label={`+${hidden} archived`}
+                      onPress={() => setView(v => ({ ...v, archived: [...(v.archived ?? []), row.path] }))}
+                    />
+                  ) : null}
+                </Box>
+              ) : null}
+              <Box flexDirection="row" gap={1} flexWrap="wrap">
+                <Button key={`copy:${row.path}`} label="Copy Path" onPress={pe => copy(row.path, pe.surface)} />
+                {row.branch ? (
+                  <Button key={`copyb:${row.path}`} label="Copy Branch" onPress={pe => copy(row.branch, pe.surface)} />
+                ) : null}
+                {row.status !== 'missing' ? (
+                  <Button key={`open:${row.path}`} label="Show in Explorer" onPress={() => openFolder(row.path)} />
+                ) : null}
+                {row.status !== 'missing' ? (
                   <Button
-                    key={`discard:${row.path}`}
-                    label={`Discard ${plural(picked.length, 'File')}…`}
-                    onPress={() => setView(v => ({ ...v, discard: row.path }))}
+                    key={`code:${row.path}`}
+                    label="Open in VS Code"
+                    onPress={() => void $.process.run(['cmd.exe', '/c', 'code', row.path])}
+                  />
+                ) : null}
+                {row.status !== 'missing' ? (
+                  <Button
+                    key={`one:${row.path}`}
+                    label="Refresh"
+                    onPress={() => rowAction($, `Re-reading ${row.branch || row.name}...`, row.path, async () => '', '')}
+                  />
+                ) : null}
+                {keep ? null : (
+                  // Red: it deletes. The removal dialog checks it again and lists what goes.
+                  <Button
+                    key={`rm:${row.path}`}
+                    label="Remove…"
+                    onPress={() => askRemoval([row.path], row.path)}
                   >
-                    <Text color="error">{`Discard ${plural(picked.length, 'File')}…`}</Text>
+                    <Text color="error">Remove…</Text>
                   </Button>
+                )}
+                {row.status !== 'missing' && !row.main && buildOf(sizes, row.path).obj + buildOf(sizes, row.path).bin > 0 ? (
+                  <Button
+                    key={`clean:${row.path}`}
+                    label={`Delete Build Output · ${fmtBytes(buildOf(sizes, row.path).obj)}…`}
+                    onPress={() => openClean(row.path, [row])}
+                  />
                 ) : null}
               </Box>
-              {picked.length > 0 && view.discard === row.path ? (
-                <Box flexDirection="column" marginTop={1}>
-                  <Text>{discardText(picked)}</Text>
-                  <Box flexDirection="row" gap={1}>
-                    <Button
-                      key={`discard-yes:${row.path}`}
-                      label={`Discard ${plural(picked.length, 'File')}`}
-                      onPress={() => discardTicked($, row, picked)}
-                    >
-                      <Text color="error">{`Discard ${plural(picked.length, 'File')}`}</Text>
-                    </Button>
-                    <Button key={`discard-no:${row.path}`} label="Cancel" onPress={() => setView(v => ({ ...v, discard: '' }))} />
-                  </Box>
-                </Box>
-              ) : null}
-            </Box>
-          ) : null}
-          {log.length > 0 || canPush ? (
-            <Box flexDirection="column">
-              <Text weight="semibold">
-                {row.remote ? 'Unpushed Commits' : 'Commits Never Pushed'}
-                <Text dimColor>{`  ${row.unpushed}`}</Text>
-              </Text>
-              {log.map(l => {
-                const [hash, ...subject] = l.split('\t')
-                return (
-                  <Text key={`log:${row.path}:${hash}`} wrap="truncate-end">
-                    <Text dimColor mono>{`${hash}  `}</Text>
-                    {subject.join('\t')}
-                  </Text>
-                )
-              })}
-              {row.unpushed > log.length ? <Text dimColor>{`and ${row.unpushed - log.length} more`}</Text> : null}
-              {canPush && row.behindRemote > 0 ? (
-                <Text dimColor>{`The remote branch has ${plural(row.behindRemote, 'commit')} this one lacks: pull before pushing.`}</Text>
-              ) : canPush ? (
-                <Box flexDirection="row" marginTop={1}>
-                  <Button key={`push:${row.path}`} label={`Push ${plural(row.unpushed, 'Commit')}`} onPress={() => pushBranch($, row)} />
-                </Box>
-              ) : null}
-            </Box>
-          ) : null}
-          {shown.length > 0 || hidden > 0 ? (
-            <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center">
-              {shown.map(sessionButton)}
-              {hidden > 0 ? (
-                <Button
-                  key={`arch:${row.path}`}
-                  plain
-                  dimColor
-                  label={`+${hidden} archived`}
-                  onPress={() => setView(v => ({ ...v, archived: [...(v.archived ?? []), row.path] }))}
-                />
-              ) : null}
-            </Box>
-          ) : null}
-          <Box flexDirection="row" gap={1} flexWrap="wrap">
-            <Button key={`copy:${row.path}`} label="Copy Path" onPress={pe => copy(row.path, pe.surface)} />
-            {row.branch ? (
-              <Button key={`copyb:${row.path}`} label="Copy Branch" onPress={pe => copy(row.branch, pe.surface)} />
-            ) : null}
-            {row.status !== 'missing' ? (
-              <Button key={`open:${row.path}`} label="Show in Explorer" onPress={() => openFolder(row.path)} />
-            ) : null}
-            {row.status !== 'missing' ? (
-              <Button
-                key={`code:${row.path}`}
-                label="Open in VS Code"
-                onPress={() => void $.process.run(['cmd.exe', '/c', 'code', row.path])}
-              />
-            ) : null}
-            {row.status !== 'missing' ? (
-              <Button
-                key={`one:${row.path}`}
-                label="Refresh"
-                onPress={() => rowAction($, `Re-reading ${row.branch || row.name}...`, row.path, async () => '', '')}
-              />
-            ) : null}
-            {keep ? null : (
-              // Red: it deletes. The removal dialog checks it again and lists what goes.
-              <Button
-                key={`rm:${row.path}`}
-                label="Remove…"
-                onPress={async () => {
-                  await update($, selectedAtom, () => [row.path])
-                  await openConfirm($, false)
-                }}
-              >
-                <Text color="error">Remove…</Text>
-              </Button>
-            )}
-            {row.status !== 'missing' && !row.main && buildOf(sizes, row.path).obj + buildOf(sizes, row.path).bin > 0 ? (
-              <Button
-                key={`clean:${row.path}`}
-                label={`Delete Build Output · ${fmtBytes(buildOf(sizes, row.path).obj)}…`}
-                onPress={() => openClean(row.path, [row])}
-              />
-            ) : null}
-          </Box>
+            </Box>,
+          )}
           {cleanView(row.path)}
         </Box>
       )
@@ -1893,6 +2002,8 @@ export const register: Register = on => {
       const isPicked = selected.includes(row.path)
       const isOpen = view.expanded.includes(row.path)
       const step = nextStep(row)
+      const acting = actingOn(row)
+      const dimmed = scanning || (locked && !acting)
       const bytes = row.main ? 0 : sizeOf(sizes, row.path)
       const latest = row.sessions.filter(s => !s.archived).sort((a, b) => b.lastActivity - a.lastActivity)[0]
       const toggle = () =>
@@ -1900,8 +2011,16 @@ export const register: Register = on => {
           ...v,
           expanded: v.expanded.includes(row.path) ? v.expanded.filter(p => p !== row.path) : [...v.expanded, row.path],
         }))
-      const togglePick = () =>
-        update($, selectedAtom, sel => (sel.includes(row.path) ? sel.filter(p => p !== row.path) : [...sel, row.path]))
+      const togglePick = async () => {
+        if (!locked) await update($, selectedAtom, sel => (sel.includes(row.path) ? sel.filter(p => p !== row.path) : [...sel, row.path]))
+      }
+      // In a drawn card the panel keeps the card's fill and its inset.
+      const panelHere =
+        row.path === panelRow && removalPanel ? (
+          <Box paddingX={2} paddingY={1} {...(art ? { paddingLeft: 7, backgroundColor: fill(CELL) } : {})} flexDirection="column">
+            {removalPanel}
+          </Box>
+        ) : null
       // The step does itself where the panel can; a step only a person can take opens a session to take it
       // in, the one waiting for you first. Without one the words stay, dim.
       const target = row.sessions.find(s => s.waiting && !s.archived) ?? latest
@@ -1915,61 +2034,73 @@ export const register: Register = on => {
         // One drawn strip, a press on it opens the details; the pick box and a step to take are strips of
         // their own laid over its ends.
         const name = row.branch || row.name
-        const removingHere = removing && isPicked
-        const stepText = removingHere ? (busy.startsWith('Removing') ? '⧗ removing…' : '⧗ checking…') : (step?.label ?? '')
-        const stepPill = !removingHere && step && act ? stepArt(scheme, step.label, scanning) : null
+        const offersRemoval = isPicked && !locked && !confirm
+        const stepText = acting || (offersRemoval ? '' : (step?.label ?? ''))
+        const stepPill = !acting && !offersRemoval && step && act ? stepArt(scheme, step.label) : null
+        const removeLabel = `Remove ${selected.length}…`
+        const removePill = offersRemoval ? pillArt(scheme, removeLabel, 'red', { height: ROW_H, right: 8 }) : null
         const diff = row.commits > 0 ? `+${fmtCount(row.ins)}  −${fmtCount(row.del)}` : ''
         const age = ago(activity(row), now)
         const size = bytes ? fmtBytes(bytes) : ''
         const label = [name, mark, status, row.detail, diff, age, size, stepText].filter(Boolean).join(' · ')
+        const line = (
+          <Box key={`line:${row.path}`} position="relative">
+            <Button key={`row:${row.path}`} plain label={label} onPress={toggle}>
+              {pic(
+                rowArt(W, scheme, {
+                  open: isOpen,
+                  branch: name,
+                  mark,
+                  here,
+                  status,
+                  diff,
+                  age,
+                  size,
+                  step: stepPill ? '' : stepText,
+                  stepTone: acting ? 'warn' : 'dim',
+                }),
+                label,
+              )}
+            </Button>
+            {row.main ? null : (
+              <Box position="absolute" left={0} top={0}>
+                {keep ? (
+                  <Button
+                    key={`nopick:${row.path}`}
+                    plain
+                    label={`Cannot be removed: ${keep}`}
+                    onPress={() => $.ui.toast(`Cannot be removed: ${keep}`)}
+                  >
+                    {pic(boxArt(scheme, 'dim'), `Cannot be removed: ${keep}`, PICK_W)}
+                  </Button>
+                ) : (
+                  <Button key={`pick:${row.path}`} plain label={`${isPicked ? 'Unpick' : 'Pick'} ${name}`} onPress={togglePick}>
+                    {pic(boxArt(scheme, isPicked ? 'on' : 'off'), `${isPicked ? 'Picked' : 'Pick'} ${name}`, PICK_W)}
+                  </Button>
+                )}
+              </Box>
+            )}
+            {stepPill && step && act ? (
+              <Box position="absolute" right={0} top={0}>
+                <Button key={`step:${row.path}`} plain label={step.label} onPress={() => void act.run()}>
+                  {pic(stepPill.svg, `${step.text} · click to ${act.tip}`, stepPill.width)}
+                </Button>
+              </Box>
+            ) : null}
+            {removePill ? (
+              <Box position="absolute" right={0} top={0}>
+                <Button key={`rmsel:${row.path}`} plain label={removeLabel} onPress={() => askRemoval(selected, row.path)}>
+                  {pic(removePill.svg, `Remove ${selected.length} selected${withBytes(bytesOf(selected))}`, removePill.width)}
+                </Button>
+              </Box>
+            ) : null}
+          </Box>
+        )
         return (
           <Box key={`wt:${row.path}`} flexDirection="column">
-            <Box key={`line:${row.path}`} position="relative">
-              <Button key={`row:${row.path}`} plain label={label} onPress={toggle}>
-                {pic(
-                  rowArt(W, scheme, {
-                    open: isOpen,
-                    branch: name,
-                    mark,
-                    here,
-                    status,
-                    diff,
-                    age,
-                    size,
-                    step: stepPill ? '' : stepText,
-                    stepTone: removingHere ? 'warn' : 'dim',
-                    dim: scanning,
-                  }),
-                  label,
-                )}
-              </Button>
-              {row.main ? null : (
-                <Box position="absolute" left={0} top={0}>
-                  {keep ? (
-                    <Button
-                      key={`nopick:${row.path}`}
-                      plain
-                      label={`Cannot be removed: ${keep}`}
-                      onPress={() => $.ui.toast(`Cannot be removed: ${keep}`)}
-                    >
-                      {pic(boxArt(scheme, 'dim'), `Cannot be removed: ${keep}`, PICK_W)}
-                    </Button>
-                  ) : (
-                    <Button key={`pick:${row.path}`} plain label={`${isPicked ? 'Unpick' : 'Pick'} ${name}`} onPress={togglePick}>
-                      {pic(boxArt(scheme, isPicked ? 'on' : 'off'), `${isPicked ? 'Picked' : 'Pick'} ${name}`, PICK_W)}
-                    </Button>
-                  )}
-                </Box>
-              )}
-              {stepPill && step && act ? (
-                <Box position="absolute" right={0} top={0}>
-                  <Button key={`step:${row.path}`} plain label={step.label} onPress={() => void act.run()}>
-                    {pic(stepPill.svg, `${step.text} · click to ${act.tip}`, stepPill.width)}
-                  </Button>
-                </Box>
-              ) : null}
-            </Box>
+            {acting ? line : veil(line)}
             {isOpen ? details(row, keep) : null}
+            {panelHere}
           </Box>
         )
       }
@@ -1977,7 +2108,7 @@ export const register: Register = on => {
       const stepView = step ? (
         act ? (
           <Button key={`step:${row.path}`} plain onPress={() => void act.run()}>
-            <Text color={scanning ? 'inactive' : 'suggestion'} weight="medium" wrap="truncate-end">
+            <Text color={dimmed ? 'inactive' : 'suggestion'} weight="medium" wrap="truncate-end">
               {step.label}
             </Text>
           </Button>
@@ -1998,7 +2129,7 @@ export const register: Register = on => {
             hover={terminal ? undefined : { backgroundColor: RAISED }}
           >
             {/* The terminal has no cards: a bar in the group's color keeps its rows together. */}
-            {terminal ? <Text color={scanning ? 'inactive' : g.hex}>▍</Text> : null}
+            {terminal ? <Text color={dimmed ? 'inactive' : g.hex}>▍</Text> : null}
             {keep ? (
               // A dim box, a Button like the live one so the rows line up: it says why on hover and on a press.
               withTip(
@@ -2025,7 +2156,7 @@ export const register: Register = on => {
             <Box flexGrow={1} flexShrink={1} width={0} minWidth={16} flexDirection="row" alignItems="center">
               <Box flexShrink={1} minWidth={0} overflow="hidden">
                 <Button key={`row:${row.path}`} plain onPress={toggle}>
-                  <Text mono dimColor={scanning}>
+                  <Text mono dimColor={dimmed}>
                     {row.branch || row.name}
                   </Text>
                 </Button>
@@ -2095,9 +2226,9 @@ export const register: Register = on => {
                   </Text>
                 ) : null}
               </Box>
-              {removing && isPicked ? (
+              {acting ? (
                 <Text color="warning" wrap="truncate-end">
-                  {busy.startsWith('Removing') ? '⧗ removing…' : '⧗ checking…'}
+                  {acting}
                 </Text>
               ) : (
                 <Box width={15} flexShrink={0} justifyContent="flex-end">
@@ -2109,13 +2240,11 @@ export const register: Register = on => {
             </Box>
           </Box>
           {isOpen ? details(row, keep) : null}
+          {panelHere}
         </Box>
       )
     }
 
-    const query = view.search.trim()
-    // Removal feedback sits where the Remove button is: under the Done header when that group is drawn.
-    const removing = !!busy && !scanning && !cleaning && !rowBusy && busy !== QUIET_BUSY
     const removalError = /^(Check|Remove) failed/.test(error) ? error : ''
     const removalPanel =
       removing || removalError || notice || confirmView || selectionBar ? (
@@ -2128,15 +2257,11 @@ export const register: Register = on => {
               <Button key="notice-ok" plain dimColor label="Dismiss" onPress={() => update($, noticeAtom, () => '')} />
             </Box>
           ) : null}
-          {confirmView ?? selectionBar}
+          {removing && busy.startsWith('Removing') ? null : veil(confirmView ?? selectionBar)}
         </Box>
       ) : null
-    let panelInGroup = false
 
-    const groupViews = GROUPS.filter(g => inFilter(g.id, view.filter)).map(g => {
-      const list = (byGroup.get(g.id) ?? []).filter(r => matches(r, query))
-      if (list.length === 0) return null
-      const folded = !query && view.filter === 'all' && view.collapsed.includes(g.id)
+    const groupViews = shownGroups.map(({ g, list, folded }) => {
       const sizeText = g.id === 'main' ? '' : withBytes(bytesOf(list.map(r => r.path)))
       const fold = () =>
         setView(v => ({
@@ -2152,39 +2277,43 @@ export const register: Register = on => {
             : removableDone.length === list.length
               ? `Remove All ${removableDone.length}…`
               : `Remove ${removableDone.length}${withBytes(bytesOf(removableDone.map(r => r.path)))}…`
-      const removeDone = async () => {
-        await update($, selectedAtom, () => removableDone.map(r => r.path))
-        await openConfirm($, false)
-      }
-      const panel = g.id === 'done' && removalPanel ? ((panelInGroup = true), removalPanel) : null
+      const removeDone = () => askRemoval(removableDone.map(r => r.path), '')
+      const panel = g.id === 'done' && !panelRow ? removalPanel : null
       if (art) {
         // The heading drawn above its card, the remove button laid over its end; the card's rows between a
         // drawn top and bottom edge.
         const pill = rmLabel ? pillArt(scheme, rmLabel, removing ? 'warn' : 'red', { height: HEAD_H, right: 0 }) : null
         const meta = `${list.length}${sizeText}`
+        // A card's edge is greyed out with the row at it.
+        const edge = (side: 'top' | 'bottom', row: WtRow) => {
+          const cap = pic(capArt(scheme, side), `card ${side}`)
+          return actingOn(row) ? cap : veil(cap)
+        }
         return (
           <Box key={`grp:${g.id}`} flexDirection="column">
-            <Box key={`head:${g.id}`} position="relative">
-              <Button key={`fold:${g.id}`} plain label={`${g.title} ${meta}${folded ? ', folded' : ''}`} onPress={fold}>
-                {pic(
-                  groupArt(W, scheme, { tone: scanning ? 'fg3' : (g.id as Tone), title: g.title, meta, folded, reserve: pill?.width ?? 0 }),
-                  `${g.title}: ${g.tip}. ${meta}`,
-                )}
-              </Button>
-              {pill ? (
-                <Box position="absolute" right={0} top={0}>
-                  <Button key="rm-done" plain label={rmLabel} onPress={removeDone}>
-                    {pic(pill.svg, rmLabel, pill.width)}
-                  </Button>
-                </Box>
-              ) : null}
-            </Box>
+            {veil(
+              <Box key={`head:${g.id}`} position="relative">
+                <Button key={`fold:${g.id}`} plain label={`${g.title} ${meta}${folded ? ', folded' : ''}`} onPress={fold}>
+                  {pic(
+                    groupArt(W, scheme, { tone: g.id as Tone, title: g.title, meta, folded, reserve: pill?.width ?? 0 }),
+                    `${g.title}: ${g.tip}. ${meta}`,
+                  )}
+                </Button>
+                {pill ? (
+                  <Box position="absolute" right={0} top={0}>
+                    <Button key="rm-done" plain label={rmLabel} onPress={removeDone}>
+                      {pic(pill.svg, rmLabel, pill.width)}
+                    </Button>
+                  </Box>
+                ) : null}
+              </Box>,
+            )}
             {panel}
             {folded ? null : (
               <Box flexDirection="column">
-                {pic(capArt(W, scheme, 'top'), 'card top')}
+                {edge('top', list[0]!)}
                 {list.map(r => rowView(r, g))}
-                {pic(capArt(W, scheme, 'bottom'), 'card bottom')}
+                {edge('bottom', list[list.length - 1]!)}
               </Box>
             )}
           </Box>
@@ -2193,7 +2322,7 @@ export const register: Register = on => {
       return (
         <Box key={`grp:${g.id}`} flexDirection="column">
           <Box flexDirection="row" gap={1} alignItems="center">
-            {withTip(`grp:${g.id}`, `${g.title}: ${g.tip}`, <Text color={scanning ? 'inactive' : g.hex}>●</Text>, 'left')}
+            {withTip(`grp:${g.id}`, `${g.title}: ${g.tip}`, <Text color={scanning || locked ? 'inactive' : g.hex}>●</Text>, 'left')}
             <Button key={`fold:${g.id}`} plain onPress={fold}>
               <Text dimColor>{folded ? '▸ ' : '▾ '}</Text>
               <Text weight="semibold">{g.title}</Text>
@@ -2216,7 +2345,7 @@ export const register: Register = on => {
         </Box>
       )
     })
-    const anyShown = groupViews.some(Boolean)
+    const anyShown = groupViews.length > 0
 
     const options = (
       <Box flexDirection="row" gap={1} flexWrap="wrap">
@@ -2255,24 +2384,25 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         {subtitle}
-        {toolbar}
-        {scanning ? (
+        {veil(toolbar)}
+        {/* The desktop's heading shows it, in its own room. */}
+        {scanning && !art ? (
           <Box flexDirection="column">
             {progressBar}
             {snap ? <Text dimColor>{`Showing the scan from ${agoText(snap.generatedAt, now)} until it finishes.`}</Text> : null}
           </Box>
         ) : null}
-        {prCard}
+        {veil(prCard)}
         {storageCard}
-        {controls}
+        {veil(controls)}
         {error && !removalError ? <Text color="error">{error}</Text> : null}
         {snap ? snap.warnings.map(w => <Text color="warning">{w}</Text>) : null}
-        {panelInGroup ? null : removalPanel}
+        {panelRow || shownGroups.some(x => x.g.id === 'done') ? null : removalPanel}
         <Box flexDirection="column" gap={1}>
           {groupViews}
           {snap && !anyShown ? <Text dimColor>{query ? 'Nothing matches the search.' : 'Nothing in this filter.'}</Text> : null}
         </Box>
-        {options}
+        {veil(options)}
         {version.current ? (
           <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center">
             <Text dimColor>{`Version ${version.current}`}</Text>

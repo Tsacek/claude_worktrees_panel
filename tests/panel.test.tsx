@@ -586,8 +586,101 @@ test('the desktop draws the pane as pictures, each part pressable', async ($, on
   expect((await alts()).some(a => a.startsWith('alex/ExportFormat · No session · Merged'))).toBe(true)
   expect(await ui.find({ type: 'Button', key: `step:${MERGED_PATH}` })).toBeFalsy()
   await ui.press({ key: `pick:${MERGED_PATH}` })
+  // A picked row offers the removal itself, where the pointer is; no bar pushes the list down.
+  expect((await ui.find({ type: 'Button', key: `rmsel:${MERGED_PATH}` }))?.props.label).toBe('Remove 1…')
+  expect(await ui.find({ type: 'Button', key: 'remove' })).toBeFalsy()
+  // Folded away, it is still offered: by the bar.
+  await ui.press({ key: 'fold:done' })
   expect(await ui.find({ type: 'Button', key: 'remove' })).toBeTruthy()
   await ui.unmount()
+})
+
+// The app rebuilds a picture whose drawing changed, and one without a height is flat until it has loaded:
+// the list then collapses under the pointer and the pane jumps to its top.
+test('every desktop picture has its height and width set, and carries only the styles it uses', async ($, on) => {
+  seed(on, { sizes: BUILD_SIZES })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const svgs = await ui.findAll({ type: 'Svg' })
+  expect(svgs.length).toBeGreaterThan(10)
+  for (const s of svgs) {
+    expect(String(s.props.source)).toContain(` height="${s.props.height}"`)
+    expect(Number(s.props.width)).toBeGreaterThan(0)
+  }
+  const source = await rowSource(ui, 'alex/FasterExport')
+  expect(source).not.toContain('--done')
+  expect(source.length).toBeLessThan(1900)
+  await ui.unmount()
+})
+
+test('a few columns more or less keep the desktop pictures as they are', async ($, on) => {
+  seed(on)
+  const drawn = async (bodyColumns: number) => {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns }, surface: 'desktop' })
+    const all = (await ui.findAll({ type: 'Svg' })).map(s => `${s.props.width} ${s.props.source}`)
+    await ui.unmount()
+    return all
+  }
+  expect(await drawn(112)).toEqual(await drawn(115))
+})
+
+// The grey cover: an empty Box over all of its parent, which also takes the presses meant for it.
+const covers = async (ui: { findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]> }) =>
+  (await ui.findAll({ type: 'Box' })).filter(b => b.props.position === 'absolute' && b.props.bottom === 0 && b.props.right === 0).length
+
+test('a removal greys out all but the rows it takes, on the desktop', async ($, on) => {
+  const check = { path: MERGED_PATH, name: 'alex/ExportFormat', branch: 'alex/ExportFormat', branchAction: 'force', sessionIds: [], ok: true, reason: '', bytes: 0, unpushed: 0 }
+  const confirm = { items: [check], deleteBranches: true, discardSubmodules: false, archiveSessions: false }
+  seed(on, { busy: 'Removing 1 worktree...', selected: [MERGED_PATH], confirm })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'fold:done' })
+  const alts = (await ui.findAll({ type: 'Svg' })).map(s => String(s.props.alt))
+
+  expect(alts.some(a => a.startsWith('alex/ExportFormat') && a.endsWith('⧗ removing…'))).toBe(true)
+  expect(alts.some(a => a.startsWith('Worktrees: ⧗ Removing 1 worktree…'))).toBe(true)
+  expect(await covers(ui)).toBeGreaterThan(4)
+  // The dialog has been answered: its buttons are gone, its progress is there.
+  expect(await ui.find({ type: 'Button', key: 'do-remove' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /^Removing 1 worktree\.\.\. Running/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a scan that reports many steps at once does not draw the pane for each', async ($, on) => {
+  mock.store(on)
+  const clock = mock.clock(on)
+  seed(on)
+  on('session.repo', () => ({ value: { root: REPO, remote: null, internal: false, name: 'app' } }))
+  let drawn = 0
+  on('state.set', (_$, e, next) => {
+    if (e.key === 'progress') drawn++
+    return next(e)
+  })
+  on('process.spawn', async function* (_$, e) {
+    if (!e.argv.some(a => a.endsWith('collect.ps1'))) return { value: { code: 0, signal: null } }
+    for (let i = 1; i <= 60; i++) yield { stream: 'stderr' as const, text: `@progress ${i} 60 w${i}\n` }
+    yield { stream: 'stdout' as const, text: JSON.stringify(SNAP) }
+    return { value: { code: 0, signal: null } }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'refresh' })
+  await clock.advance(11 * 60 * 1000)
+  expect(drawn).toBeGreaterThan(1)
+  expect(drawn).toBeLessThan(15)
+  await ui.unmount()
+})
+
+test('nothing is greyed out at rest or during a scan, and a scan changes no row', async ($, on) => {
+  const opts = { busy: '' }
+  seed(on, opts)
+  const row = async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    expect(await covers(ui)).toBe(0)
+    const source = await rowSource(ui, 'alex/FasterExport')
+    await ui.unmount()
+    return source
+  }
+  const atRest = await row()
+  opts.busy = 'Refreshing...'
+  expect(await row()).toBe(atRest)
 })
 
 test('the desktop storage card shows the drive, the build output and its delete button', async ($, on) => {
@@ -874,8 +967,12 @@ test('a worktree with unpushed commits is removed after a warning, its branch ke
   mock.store(on)
   const clock = mock.clock(on)
   const asked: { dry: boolean; items: { path: string; branch: string; branchAction: string }[] }[] = []
+  let scans = 0
   on('process.spawn', async function* (_$, e) {
-    if (e.argv.some(a => a.endsWith('collect.ps1'))) yield { stream: 'stdout' as const, text: JSON.stringify(snap) }
+    if (e.argv.some(a => a.endsWith('collect.ps1'))) {
+      scans++
+      yield { stream: 'stdout' as const, text: JSON.stringify(snap) }
+    }
     if (e.argv.some(a => a.endsWith('remove-worktrees.ps1'))) {
       const items = JSON.parse(String(e.input))
       const dry = e.argv.includes('-DryRun')
@@ -899,9 +996,14 @@ test('a worktree with unpushed commits is removed after a warning, its branch ke
 
   // The branch option is on, and still this branch is left alone.
   expect((await ui.find({ type: 'Button', key: 'opt-branches' }))?.props.label).toMatch(/^☑/)
+  const scansBefore = scans
   await ui.press({ key: 'do-remove' })
   await clock.advance(11 * 60 * 1000)
   expect(asked.map(a => a.dry)).toEqual([true, false])
+  // Its row went with it, without a new scan.
+  expect(await ui.find({ type: 'Button', key: `row:${PATH}` })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: `fold:done` })).toBeTruthy()
+  expect(scans).toBe(scansBefore)
   expect(asked[1]!.items).toEqual([{ path: PATH, branch: 'alex/LocalOnly', branchAction: 'none' }])
   expect(await ui.find({ type: 'Text', text: /branch kept with 3 unpushed commits\. To open it again: git worktree add <folder> alex\/LocalOnly/ })).toBeTruthy()
   await ui.unmount()

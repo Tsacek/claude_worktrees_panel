@@ -127,6 +127,8 @@ export type WtView = {
   unticked?: Record<string, string[]>
   /** The worktree path whose Discard waits for a yes. */
   discard?: string
+  /** The worktree path whose row asked for the removal last: its dialog opens there. '' for the heading. */
+  at?: string
 }
 
 /** The plugin's own versions. */
