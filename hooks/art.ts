@@ -19,6 +19,8 @@ const LIGHT: Record<string, string> = {
   fg: '#1D1D1F',
   fg2: '#6E6E73',
   fg3: '#8E8E93',
+  // Text on a fill of fg.
+  ink: '#FFFFFF',
   act: '#0066CC',
   red: '#D70015',
   warn: '#C93400',
@@ -38,6 +40,7 @@ const DARK: Record<string, string> = {
   fg: '#F5F5F7',
   fg2: '#98989D',
   fg3: '#8E8E93',
+  ink: '#1D1D1F',
   act: '#3F9EFF',
   red: '#FF453A',
   warn: '#FF9F0A',
@@ -159,8 +162,10 @@ export function rowLayout(w: number) {
 export type RowArt = {
   open: boolean
   branch: string
-  // A tag after the branch: no live session works there.
+  // A tag after the branch: no live session works there, or this session does.
   mark: string
+  // This session's worktree: its tag is solid and a bar runs down the row's start.
+  here: boolean
   status: string
   diff: string
   age: string
@@ -182,8 +187,8 @@ export function rowArt(w: number, scheme: Scheme, r: RowArt): string {
     chevron(38, 17, r.open),
     text(56, y, 'm', branch),
     markW
-      ? `<rect x="${n(markX)}" y="9" width="${markW}" height="16" rx="8" class="f-raised"/>` +
-        `<text x="${n(markX + markW / 2)}" y="21" class="c s" style="font-size:11.5px">${esc(r.mark)}</text>`
+      ? `<rect x="${n(markX)}" y="9" width="${markW}" height="16" rx="8" class="${r.here ? 'f-fg' : 'f-raised'}"/>` +
+        `<text x="${n(markX + markW / 2)}" y="21" class="c ${r.here ? 'f-ink' : 's'}" style="font-size:11.5px">${esc(r.mark)}</text>`
       : '',
     L.status ? text(L.statusX, y, 'sm s', fit(r.status, L.status, 13)) : '',
     L.diff && r.diff ? text(L.diffR, y, 'sm s n r', fit(r.diff, L.diff, 13)) : '',
@@ -196,6 +201,7 @@ export function rowArt(w: number, scheme: Scheme, r: RowArt): string {
     ROW_H,
     scheme,
     `<rect width="${n(w)}" height="${ROW_H}" fill="${CARD}"/>${r.open ? `<rect width="${n(w)}" height="${ROW_H}" class="f-raised"/>` : ''}` +
+      (r.here ? `<rect width="3" height="${ROW_H}" class="f-fg"/>` : '') +
       (r.dim ? `<g opacity="0.45">${body}</g>` : body),
   )
 }

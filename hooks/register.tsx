@@ -44,6 +44,9 @@ const PANE = 'worktrees'
 const TITLE = 'Worktrees'
 const REFRESH_EVERY_MS = 10 * 60 * 1000
 const LEASE_MS = 5 * 60 * 1000
+// The published version is read from GitHub at most this often, all sessions together.
+const VERSION_EVERY_MS = 60 * 60 * 1000
+const MANIFEST_URL = 'https://raw.githubusercontent.com/Tsacek/claude_worktrees_panel/main/.claude-plugin/plugin.json'
 // A worktree whose session did something this recently is never offered for removal.
 const ACTIVE_MS = 15 * 60 * 1000
 const SIZE_TTL_MS = 60 * 60 * 1000
@@ -74,6 +77,7 @@ const prIssueHiddenAtom = atom({ plugin: 'worktrees-panel', key: 'prIssueHidden'
 const busyAtom = atom({ plugin: 'worktrees-panel', key: 'busy' } as const, '')
 const errorAtom = atom({ plugin: 'worktrees-panel', key: 'error' } as const, '')
 const noticeAtom = atom({ plugin: 'worktrees-panel', key: 'notice' } as const, '')
+const versionAtom = atom({ plugin: 'worktrees-panel', key: 'version' } as const, { current: '', latest: '' }, { shape: 'version-1' })
 
 type Dollar = EngineInterface
 
@@ -335,6 +339,16 @@ function sessionMark(row: WtRow): string {
   return row.sessions.every(s => s.archived) ? (row.sessions.length === 1 ? 'Session archived' : 'Sessions archived') : ''
 }
 
+// The path of the worktree a folder is in, '' for none. The longest match: worktrees sit inside the
+// main checkout, which is not the one for a worktree made since the last scan.
+function worktreeOf(rows: WtRow[], folder: string): string {
+  const at = `${normPath(folder)}\\`
+  const held = rows.filter(r => at.startsWith(`${normPath(r.path)}\\`))
+  const best = held.sort((a, b) => b.path.length - a.path.length)[0]
+  if (!best || (best.main && at.slice(normPath(best.path).length).startsWith('\\.claude\\worktrees\\'))) return ''
+  return best.path
+}
+
 // What a porcelain status code says, in a word.
 const CHANGES: Record<string, string> = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'copied', U: 'conflict', T: 'type changed', '?': 'new' }
 const changeOf = (xy: string) => CHANGES[(xy.trim() || '?')[0]!] ?? 'changed'
@@ -593,7 +607,8 @@ async function refresh($: Dollar, fetch: boolean, remeasure = false, quiet = fal
 
 // A row's own actions (commit, push, reading it again) say what they do as "<Verb> <name>...": the
 // list is neither dimmed as for a scan nor taken for a removal, and the row's details show it.
-const ROW_BUSY = /^(Committing|Pushing|Re-reading) /
+// Installing an update is no removal either.
+const ROW_BUSY = /^(Committing|Discarding|Pushing|Re-reading|Installing) /
 
 // Runs git in a worktree: '' when it succeeded, else what it said.
 async function git($: Dollar, path: string, args: string[], timeoutMs = 2 * 60 * 1000): Promise<string> {
@@ -674,6 +689,82 @@ async function commitTicked($: Dollar, row: WtRow, message: string, unticked: st
   )
   // What is left starts ticked again for the next commit.
   if (ok) await update($, viewAtom, v => ({ ...v, unticked: { ...(v.unticked ?? {}), [row.path]: [] } }))
+}
+
+// What discarding these changes does, for the question before it.
+function discardText(picked: string[]): string {
+  const added = picked.filter(e => /^(\?\?|A[ MD])/.test(e))
+  const folders = added.filter(e => pathsOf(e)[0]!.endsWith('/')).length
+  const files = added.length - folders
+  const edits = picked.length - added.length
+  const parts = [
+    edits ? `puts ${plural(edits, 'file')} back to the last commit` : '',
+    files ? `deletes ${plural(files, 'new file')}` : '',
+    folders ? `deletes ${plural(folders, 'new folder')} with everything in ${folders === 1 ? 'it' : 'them'}` : '',
+  ]
+  return `This ${parts.filter(Boolean).join(' and ')}. It can't be undone.`
+}
+
+// Throws away the listed changes left ticked: new files are deleted, the rest go back to the last commit.
+// Not stashed: worktrees share one stash list, so a `git stash pop` elsewhere would bring them back there.
+async function discardTicked($: Dollar, row: WtRow, picked: string[]): Promise<void> {
+  const fresh = picked.filter(e => e.startsWith('??')).flatMap(pathsOf)
+  const known = picked.filter(e => !e.startsWith('??')).flatMap(pathsOf)
+  const name = row.branch || row.name
+  const ok = await rowAction(
+    $,
+    `Discarding changes in ${name}...`,
+    row.path,
+    async () =>
+      (known.length ? await git($, row.path, ['--literal-pathspecs', 'restore', '--source=HEAD', '--staged', '--worktree', '--', ...known]) : '') ||
+      (fresh.length ? await git($, row.path, ['--literal-pathspecs', 'clean', '-fdq', '--', ...fresh]) : ''),
+    `Discarded ${plural(picked.length, 'change')} in ${name}`,
+  )
+  if (ok) await update($, viewAtom, v => ({ ...v, discard: '', unticked: { ...(v.unticked ?? {}), [row.path]: [] } }))
+}
+
+// Whether version a is newer than b, by its dotted numbers.
+function isNewer(a: string, b: string): boolean {
+  const [x, y] = [a, b].map(v => v.split('.').map(Number)) as [number[], number[]]
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
+  }
+  return false
+}
+
+// Reads the newest published version, or the one another session read within the hour. Offline, the
+// last known one stays, and the next try is an hour away.
+async function checkVersion($: Dollar): Promise<void> {
+  const kept = (await $.store.get('latest')) as { version: string; at: number } | undefined
+  let latest = kept?.version ?? ''
+  if (!kept || Date.now() - kept.at > VERSION_EVERY_MS) {
+    try {
+      const r = await $.http.fetch(MANIFEST_URL, { timeoutMs: 10 * 1000 })
+      const { version } = JSON.parse(r.text) as { version?: unknown }
+      if (r.ok && typeof version === 'string' && /^\d+(\.\d+)*$/.test(version)) latest = version
+    } catch {
+      // Offline or refused: no update is offered.
+    }
+    await $.store.set('latest', { version: latest, at: Date.now() })
+  }
+  await update($, versionAtom, v => (v.latest === latest ? v : { ...v, latest }))
+}
+
+// Installs the newest version. Loading it here is left to the person: /reload-plugins is refused when a
+// plugin runs it in a session the desktop app hosts, and works when typed.
+async function updatePlugin($: Dollar, latest: string): Promise<void> {
+  if (await isBusy($)) return
+  await update($, busyAtom, () => `Installing ${latest}...`)
+  let failed = ''
+  try {
+    const r = await $.process.run(psArgs(`${$.plugin.root}/scripts/update.ps1`, []), { timeoutMs: 5 * 60 * 1000 })
+    if (r.exitCode !== 0) failed = (r.stderr || r.stdout || `exit code ${r.exitCode}`).trim().slice(0, 600)
+  } catch (err) {
+    failed = err instanceof Error ? err.message : String(err)
+  }
+  await update($, busyAtom, () => '')
+  await update($, errorAtom, () => (failed ? `Update failed: ${failed}` : ''))
+  if (!failed) await update($, versionAtom, v => ({ ...v, installed: latest }))
 }
 
 // Pushes the branch to its namesake on origin, the remote branch the scan compares it with.
@@ -901,6 +992,7 @@ async function confirmRemoval($: Dollar): Promise<void> {
 // Shared across sessions through $.store: only refresh when nobody did recently.
 async function tick($: Dollar): Promise<void> {
   if (!paneSeen) return
+  void checkVersion($)
   await loadShared($)
   if (await read($, busyAtom)) return
   const repo = await $.session.repo()
@@ -1024,6 +1116,8 @@ export const register: Register = on => {
         colors: prefs.colors === 'light' || prefs.colors === 'dark' ? prefs.colors : p.colors,
       }))
     }
+    const manifest = JSON.parse(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)) as { version: string }
+    await update($, versionAtom, v => ({ current: manifest.version, latest: v.latest }))
     await loadShared($)
     $.clock.every(60 * 1000, () => {
       void tick($)
@@ -1038,6 +1132,7 @@ export const register: Register = on => {
   on('command.run', { command: 'worktrees' }, async $ => {
     paneSeen = true
     await $.ui.open({ id: PANE, title: TITLE })
+    void checkVersion($)
     await loadShared($)
     const snap = await read($, snapshotAtom)
     if (!snap || Date.now() - snap.generatedAt > 60 * 1000) void refresh($, false)
@@ -1068,6 +1163,7 @@ export const register: Register = on => {
     const rows = snap?.worktrees ?? []
 
     const prefs = await read($, prefsAtom)
+    const version = await read($, versionAtom)
     const sortBy = prefs.sort ?? 'recent'
     const scheme: Scheme = prefs.colors ?? 'auto'
     const byGroup = new Map<WtGroup, WtRow[]>(GROUPS.map(g => [g.id, []]))
@@ -1129,6 +1225,8 @@ export const register: Register = on => {
     const selected = await read($, selectedAtom)
     const confirm = await read($, confirmAtom)
     const cwd = await $.session.cwd()
+    // Where the session was started: unlike its cwd, a `cd` does not move it.
+    const herePath = worktreeOf(rows, await $.session.root())
     const totalBytes = rows.reduce((t, r) => t + (r.main ? 0 : sizeOf(sizes, r.path)), 0)
     const bytesOf = (paths: string[]) => paths.reduce((t, p) => t + sizeOf(sizes, p), 0)
     const prIssueHidden = await read($, prIssueHiddenAtom)
@@ -1594,7 +1692,7 @@ export const register: Register = on => {
       const log = row.log ?? []
       const dirty = row.dirty ?? []
       const unticked = view.unticked?.[row.path] ?? []
-      const ticked = dirty.filter(d => !unticked.includes(d)).length
+      const picked = dirty.filter(d => !unticked.includes(d))
       const tick = (d: string) =>
         setView(v => {
           const cur = v.unticked?.[row.path] ?? []
@@ -1627,7 +1725,7 @@ export const register: Register = on => {
                 Uncommitted Changes
                 <Text dimColor>{`  ${row.dirtyFiles}`}</Text>
               </Text>
-              {/* Each file ticked goes into the commit; untick one to leave it out. */}
+              {/* Commit and Discard take the ticked files; untick one to leave it out. */}
               {dirty.map(d => {
                 const isTicked = !unticked.includes(d)
                 return (
@@ -1641,17 +1739,41 @@ export const register: Register = on => {
                 )
               })}
               {row.dirtyFiles > dirty.length ? (
-                <Text dimColor>{`and ${row.dirtyFiles - dirty.length} more, not listed, which a commit here leaves out`}</Text>
+                <Text dimColor>{`and ${row.dirtyFiles - dirty.length} more, not listed, which Commit and Discard leave out`}</Text>
               ) : null}
               {/* Enter or the button commits the ticked files. */}
-              <Box marginTop={1}>
+              <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center" marginTop={1}>
                 <Input
                   key={`msg:${row.path}`}
                   placeholder="Commit message"
-                  submitLabel={`Commit ${plural(ticked, 'File')}`}
+                  submitLabel={`Commit ${plural(picked.length, 'File')}`}
                   onSubmit={text => commitTicked($, row, text, unticked)}
                 />
+                {picked.length > 0 && view.discard !== row.path ? (
+                  <Button
+                    key={`discard:${row.path}`}
+                    label={`Discard ${plural(picked.length, 'File')}…`}
+                    onPress={() => setView(v => ({ ...v, discard: row.path }))}
+                  >
+                    <Text color="error">{`Discard ${plural(picked.length, 'File')}…`}</Text>
+                  </Button>
+                ) : null}
               </Box>
+              {picked.length > 0 && view.discard === row.path ? (
+                <Box flexDirection="column" marginTop={1}>
+                  <Text>{discardText(picked)}</Text>
+                  <Box flexDirection="row" gap={1}>
+                    <Button
+                      key={`discard-yes:${row.path}`}
+                      label={`Discard ${plural(picked.length, 'File')}`}
+                      onPress={() => discardTicked($, row, picked)}
+                    >
+                      <Text color="error">{`Discard ${plural(picked.length, 'File')}`}</Text>
+                    </Button>
+                    <Button key={`discard-no:${row.path}`} label="Cancel" onPress={() => setView(v => ({ ...v, discard: '' }))} />
+                  </Box>
+                </Box>
+              ) : null}
             </Box>
           ) : null}
           {log.length > 0 || canPush ? (
@@ -1743,7 +1865,8 @@ export const register: Register = on => {
 
     const rowView = (row: WtRow, g: (typeof GROUPS)[number]) => {
       const status = statusOf(row)
-      const mark = sessionMark(row)
+      const here = row.path === herePath
+      const mark = here ? 'This session' : sessionMark(row)
       const keep = notRemovable(row, cwd, now)
       const isPicked = selected.includes(row.path)
       const isOpen = view.expanded.includes(row.path)
@@ -1786,6 +1909,7 @@ export const register: Register = on => {
                     open: isOpen,
                     branch: name,
                     mark,
+                    here,
                     status,
                     diff,
                     age,
@@ -1886,7 +2010,7 @@ export const register: Register = on => {
               </Box>
               {mark ? (
                 <Box flexShrink={0} marginLeft={1}>
-                  <Text dimColor>{mark}</Text>
+                  {here ? <Text weight="semibold">{`◆ ${mark}`}</Text> : <Text dimColor>{mark}</Text>}
                 </Box>
               ) : null}
               {terminal ? null : (
@@ -2127,6 +2251,18 @@ export const register: Register = on => {
           {snap && !anyShown ? <Text dimColor>{query ? 'Nothing matches the search.' : 'Nothing in this filter.'}</Text> : null}
         </Box>
         {options}
+        {version.current ? (
+          <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center">
+            <Text dimColor>{`Version ${version.current}`}</Text>
+            {busy.startsWith('Installing ') ? (
+              <Text color="warning">{`⧗ ${busy}`}</Text>
+            ) : version.installed ? (
+              <Text dimColor>{`${version.installed} is installed. Send /reload-plugins to load it here, or restart the app.`}</Text>
+            ) : version.latest && isNewer(version.latest, version.current) ? (
+              <Button key="update" label={`Update to ${version.latest}`} onPress={() => updatePlugin($, version.latest)} />
+            ) : null}
+          </Box>
+        ) : null}
       </Box>
     )
   })

@@ -6,5 +6,6 @@
     "name": "Tsacek"
   },
   "types": "./types/index.d.ts",
+  "network": { "hosts": ["raw.githubusercontent.com"] },
   "license": "MIT"
 }

@@ -125,6 +125,18 @@ export type WtView = {
   archived?: string[]
   /** Per worktree path, its changed files (porcelain lines) left out of the next commit. */
   unticked?: Record<string, string[]>
+  /** The worktree path whose Discard waits for a yes. */
+  discard?: string
+}
+
+/** The plugin's own versions. */
+export type WtVersion = {
+  /** The one this session runs. */
+  current: string
+  /** The newest one published, as last read from GitHub; '' before the first read. */
+  latest: string
+  /** One the Update button installed that this session has not loaded yet. */
+  installed?: string
 }
 
 /** Disk use of one worktree folder, links not followed. */
@@ -202,6 +214,7 @@ declare module 'claude-code' {
       sizeProgress: Shaped<WtProgress | null>
       prIssueHidden: string
       clean: Shaped<WtClean | null>
+      version: Shaped<WtVersion>
     }
   }
 }

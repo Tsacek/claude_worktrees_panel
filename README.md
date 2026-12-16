@@ -59,7 +59,8 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
   **New PR** or **Create Branch** (the sentence shows on hover). **Create PR** opens the host's new-PR
   page for the branch; every other step opens the worktree's session, the one waiting for you first.
   A worktree ready to remove has no step: its pick box is it. A tag after the branch marks a worktree
-  no live session works in: **No session**, or **Session archived** when all of its sessions are.
+  no live session works in: **No session**, or **Session archived** when all of its sessions are. The
+  worktree you are in has a solid tag, **This session**, and a bar at the start of its line.
   Click a line for the details: path, counts, the PR link, the uncommitted files (`modified`, `new`,
   `deleted` and so on, the first 100), the unpushed commits (hash and subject, the newest 20), the
   sessions in that worktree (`+N archived` shows that row's archived ones) and
@@ -68,6 +69,8 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
   message under them and press Enter or **Commit N Files** to commit the ticked ones and nothing else:
   not the unticked ones, not files past the first 100 listed, not changes staged before (they stay
   staged). New files are added with `git add`, so `.gitignore` holds;
+  **Discard N Files…** throws the ticked ones away after asking: new files are deleted, the others go
+  back to the last commit, and nothing brings them back;
   **Push N Commits** pushes the branch to its namesake on origin (not offered while the remote branch
   has commits this one lacks); **Refresh** reads that worktree alone again; **Remove…** opens the
   removal dialog for it. A failure stays on screen at the top of the pane. Outside the desktop app, pointing at a
@@ -76,6 +79,9 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
 - **Colors**, at the bottom of the pane in the desktop app, draws the pane light or dark. The default,
   Match the App, follows the app's mode as its images see it; pick Light or Dark if the cards come out
   in the wrong one.
+- The last line shows the plugin's version, and **Update to X** when a newer one is on GitHub, which
+  the pane asks at most once an hour. The button installs it; send `/reload-plugins` to load it in this
+  session, or restart the app.
 - A button pressed while another action runs says so in a toast.
 - **↻ Refresh** re-reads local refs and measures again the worktrees used since their last measurement;
   **⇣ Fetch** runs `git fetch origin --prune` first and measures every size again. A progress bar shows how far a scan is; the old list stays until the

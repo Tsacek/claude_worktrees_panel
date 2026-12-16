@@ -125,7 +125,7 @@ const BUILD_SIZES = {
 }
 
 // Seeds the stored state the pane reads; `busy` and `selected` stand for a running action.
-function seed(on: On, opts: { snap?: WtSnapshot; sizes?: object; busy?: string; selected?: string[]; cwd?: string } = {}) {
+function seed(on: On, opts: { snap?: WtSnapshot; sizes?: object; busy?: string; selected?: string[]; cwd?: string; root?: string } = {}) {
   on('state.get', ($, e, next) => {
     if (e.key === 'snapshot') return { value: { value: { shape: 'snapshot-1', value: opts.snap ?? SNAP }, version: 1 } }
     if (opts.sizes && e.key === 'sizes') return { value: { value: { shape: 'sizes-1', value: opts.sizes }, version: 1 } }
@@ -134,6 +134,7 @@ function seed(on: On, opts: { snap?: WtSnapshot; sizes?: object; busy?: string; 
     return next(e)
   })
   on('session.cwd', () => ({ value: opts.cwd ?? ELSEWHERE }))
+  on('session.root', () => ({ value: opts.root ?? ELSEWHERE }))
 }
 
 test('worktrees are grouped, with the done group folded, on the plain surfaces', async ($, on) => {
@@ -404,6 +405,7 @@ test('the widget shows actionable counts', async ($, on) => {
 
 test('an empty pane draws its toolbar', async ($, on) => {
   on('session.cwd', () => ({ value: REPO }))
+  on('session.root', () => ({ value: REPO }))
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
   expect((await ui.find({ type: 'Text', text: /No data yet/ }))?.text).toBe('No data yet.')
@@ -453,6 +455,7 @@ for (const [key, want] of [
       e.key === 'sizes' ? { value: { value: { shape: 'sizes-1', value: sizes }, version: 1 } } : next(e),
     )
     on('session.cwd', () => ({ value: ELSEWHERE }))
+    on('session.root', () => ({ value: ELSEWHERE }))
     on('session.repo', () => ({ value: { root: REPO, remote: null, internal: false, name: 'app' } }))
     mock.store(on)
     const clock = mock.clock(on)
@@ -669,7 +672,7 @@ test("a row's details list its unpushed commits and changed files", async ($, on
   expect(await ui.find({ type: 'Text', text: /^Uncommitted Changes {2}3$/ })).toBeTruthy()
   expect((await ui.find({ type: 'Button', key: `file:${PR_PATH}: M src/export.ts` }))?.text).toBe('☑ modified  src/export.ts')
   expect((await ui.find({ type: 'Button', key: `file:${PR_PATH}:?? notes.txt` }))?.text).toBe('☑ new       notes.txt')
-  expect(await ui.find({ type: 'Text', text: /^and 1 more, not listed, which a commit here leaves out$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^and 1 more, not listed, which Commit and Discard leave out$/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -677,6 +680,7 @@ test('a row commits, pushes and reads itself again from its details', async ($, 
   const [pr, merged] = SNAP.worktrees
   const dirtyPr = { ...pr!, dirty: [' M src/export.ts', '?? "notes [draft].txt"'], log: ['abc1234\tSpeed up the export', 'def5678\tAdd a test'] }
   on('session.cwd', () => ({ value: ELSEWHERE }))
+  on('session.root', () => ({ value: ELSEWHERE }))
   on('session.repo', () => ({ value: { root: REPO, remote: null, internal: false, name: 'app' } }))
   mock.store(on)
   const clock = mock.clock(on)
@@ -766,5 +770,94 @@ test('a commit with every listed file unticked commits nothing', async ($, on) =
     `git -C ${PR_PATH} --literal-pathspecs add -- notes.txt`,
     `git -C ${PR_PATH} --literal-pathspecs commit -m Both --only -- src/export.ts notes.txt`,
   ])
+  await ui.unmount()
+})
+
+test('the ticked changes are discarded after a yes', async ($, on) => {
+  const dirty = [' M src/export.ts', 'R  a.txt -> "b c.txt"', '?? notes.txt', '?? logs/', '?? keep.txt']
+  const pr = { ...SNAP.worktrees[0]!, dirtyFiles: 5, dirty }
+  seed(on, { snap: { ...SNAP, worktrees: [pr, SNAP.worktrees[1]!] } })
+  const runs = opened(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: `row:${PR_PATH}` })
+  await ui.press({ key: `file:${PR_PATH}:?? keep.txt` })
+
+  // The first press only asks, and Cancel takes the question back.
+  await ui.press({ key: `discard:${PR_PATH}` })
+  expect(
+    await ui.find({
+      type: 'Text',
+      text: /^This puts 2 files back to the last commit and deletes 1 new file and deletes 1 new folder with everything in it\. It can't be undone\.$/,
+    }),
+  ).toBeTruthy()
+  await ui.press({ key: `discard-no:${PR_PATH}` })
+  expect(await ui.find({ type: 'Button', key: `discard-yes:${PR_PATH}` })).toBeFalsy()
+  expect(runs).toEqual([])
+
+  await ui.press({ key: `discard:${PR_PATH}` })
+  await ui.press({ key: `discard-yes:${PR_PATH}` })
+  expect(runs).toEqual([
+    `git -C ${PR_PATH} --literal-pathspecs restore --source=HEAD --staged --worktree -- src/export.ts a.txt b c.txt`,
+    `git -C ${PR_PATH} --literal-pathspecs clean -fdq -- notes.txt logs/`,
+  ])
+  await ui.unmount()
+})
+
+const WORKTREES = { command: 'worktrees', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } } as const
+
+test('the pane shows its version and installs a newer one', async ($, on) => {
+  let fetches = 0
+  seed(on)
+  mock.store(on)
+  const clock = mock.clock(on)
+  on('session.repo', () => ({ value: { root: REPO, remote: null, internal: false, name: 'app' } }))
+  on('fs.read', ($, e, next) => (e.path.endsWith('plugin.json') ? { value: JSON.stringify({ version: '0.1.9' }) } : next(e)))
+  on('http.fetch', () => {
+    fetches++
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ version: '0.1.10' }) } }
+  })
+  on('process.spawn', async function* () {
+    return { value: { code: 1, signal: null } }
+  })
+  const runs = opened(on)
+  on('command.register', ($, e) => ({ value: { command: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: ELSEWHERE, surface: 'vscode', isInteractive: true })
+  await $.command.run(WORKTREES)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /^Version 0\.1\.9$/ })).toBeTruthy()
+  // 0.1.10 is newer than 0.1.9, though it sorts before it as text.
+  expect((await ui.find({ type: 'Button', key: 'update' }))?.props.label).toBe('Update to 0.1.10')
+
+  // Within the hour the published version is not read again.
+  await $.command.run(WORKTREES)
+  expect(fetches).toBe(1)
+
+  await ui.press({ key: 'update' })
+  expect(runs.some(r => r.endsWith('scripts/update.ps1'))).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /^0\.1\.10 is installed\. Send \/reload-plugins/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'update' })).toBeFalsy()
+  await clock.advance(11 * 60 * 1000)
+  await ui.unmount()
+})
+
+test("the worktree this session runs in is marked", async ($, on) => {
+  // Started in a folder of the PR worktree, itself inside the main checkout.
+  seed(on, { root: `${PR_PATH}\\src` })
+  const plain = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await plain.findAll({ type: 'Text', text: /^◆ This session$/ })).length).toBe(1)
+  await plain.unmount()
+  const drawn = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await rowSource(drawn, 'alex/FasterExport · This session')).toContain('class="c f-ink"')
+  await drawn.unmount()
+})
+
+test('a worktree made since the last scan marks no row, the main checkout around it neither', async ($, on) => {
+  const main = { ...SNAP.worktrees[0]!, main: true, path: REPO, name: 'app', branch: 'develop', dirtyFiles: 0 }
+  seed(on, { snap: { ...SNAP, worktrees: [main, ...SNAP.worktrees] }, root: ELSEWHERE })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Button', key: `row:${REPO}` })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /This session$/ })).toBeFalsy()
   await ui.unmount()
 })
