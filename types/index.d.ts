@@ -188,6 +188,8 @@ export type WtCheck = {
   ok: boolean
   reason: string
   bytes: number
+  /** Commits only its local branch holds; that branch is kept. */
+  unpushed?: number
 }
 
 export type WtConfirm = {

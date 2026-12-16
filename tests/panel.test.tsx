@@ -125,10 +125,11 @@ const BUILD_SIZES = {
 }
 
 // Seeds the stored state the pane reads; `busy` and `selected` stand for a running action.
-function seed(on: On, opts: { snap?: WtSnapshot; sizes?: object; busy?: string; selected?: string[]; cwd?: string; root?: string } = {}) {
+function seed(on: On, opts: { snap?: WtSnapshot; sizes?: object; busy?: string; selected?: string[]; cwd?: string; root?: string; confirm?: object } = {}) {
   on('state.get', ($, e, next) => {
     if (e.key === 'snapshot') return { value: { value: { shape: 'snapshot-1', value: opts.snap ?? SNAP }, version: 1 } }
     if (opts.sizes && e.key === 'sizes') return { value: { value: { shape: 'sizes-1', value: opts.sizes }, version: 1 } }
+    if (opts.confirm && e.key === 'confirm') return { value: { value: { shape: 'confirm-2', value: opts.confirm }, version: 1 } }
     if (opts.busy && e.key === 'busy') return { value: { value: opts.busy, version: 1 } }
     if (opts.selected && e.key === 'selected') return { value: { value: { shape: 'selected-1', value: opts.selected }, version: 1 } }
     return next(e)
@@ -859,5 +860,58 @@ test('a worktree made since the last scan marks no row, the main checkout around
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await ui.find({ type: 'Button', key: `row:${REPO}` })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /This session$/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a worktree with unpushed commits is removed after a warning, its branch kept', async ($, on) => {
+  const PATH = 'C:\\src\\app\\.claude\\worktrees\\local-only'
+  const local = { ...SNAP.worktrees[1]!, path: PATH, name: 'local-only', branch: 'alex/LocalOnly', status: 'local' as const, commits: 3, unpushed: 3 }
+  const snap = { ...SNAP, worktrees: [local, SNAP.worktrees[1]!] }
+  on('session.cwd', () => ({ value: ELSEWHERE }))
+  on('session.root', () => ({ value: ELSEWHERE }))
+  on('session.repo', () => ({ value: { root: REPO, remote: null, internal: false, name: 'app' } }))
+  on('ui.toast', () => ({ value: undefined }))
+  mock.store(on)
+  const clock = mock.clock(on)
+  const asked: { dry: boolean; items: { path: string; branch: string; branchAction: string }[] }[] = []
+  on('process.spawn', async function* (_$, e) {
+    if (e.argv.some(a => a.endsWith('collect.ps1'))) yield { stream: 'stdout' as const, text: JSON.stringify(snap) }
+    if (e.argv.some(a => a.endsWith('remove-worktrees.ps1'))) {
+      const items = JSON.parse(String(e.input))
+      const dry = e.argv.includes('-DryRun')
+      asked.push({ dry, items })
+      const result = items.map((i: { path: string; branch: string }) => ({ path: i.path, branch: i.branch, ok: true, reason: '', removed: !dry, links: 0, branchDeleted: false, branchError: '' }))
+      yield { stream: 'stdout' as const, text: JSON.stringify(result) }
+    }
+    return { value: { code: 0, signal: null } }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'refresh' })
+
+  // Remove All keeps to the group that loses nothing.
+  expect((await ui.find({ type: 'Button', key: 'rm-done' }))?.props.label).toMatch(/^Remove All 1/)
+
+  await ui.press({ key: `row:${PATH}` })
+  await ui.press({ key: `rm:${PATH}` })
+  expect(await ui.find({ type: 'Text', text: /^⚠ You can lose work: 3 commits in 1 worktree are only on this computer\.$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: / {2}- 3 unpushed commits, branch kept$/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Button', key: 'do-remove' }))?.props.label).toBe('Remove 1 Anyway')
+
+  // The branch option is on, and still this branch is left alone.
+  expect((await ui.find({ type: 'Button', key: 'opt-branches' }))?.props.label).toMatch(/^☑/)
+  await ui.press({ key: 'do-remove' })
+  await clock.advance(11 * 60 * 1000)
+  expect(asked.map(a => a.dry)).toEqual([true, false])
+  expect(asked[1]!.items).toEqual([{ path: PATH, branch: 'alex/LocalOnly', branchAction: 'none' }])
+  expect(await ui.find({ type: 'Text', text: /branch kept with 3 unpushed commits\. To open it again: git worktree add <folder> alex\/LocalOnly/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('removing a merged worktree warns of nothing', async ($, on) => {
+  const check = { path: MERGED_PATH, name: 'alex/ExportFormat', branch: 'alex/ExportFormat', branchAction: 'force', sessionIds: [], ok: true, reason: '', bytes: 0, unpushed: 0 }
+  seed(on, { confirm: { items: [check], deleteBranches: true, discardSubmodules: false, archiveSessions: false } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Button', key: 'do-remove' }))?.props.label).toBe('Remove 1')
+  expect(await ui.find({ type: 'Text', text: /You can lose work/ })).toBeFalsy()
   await ui.unmount()
 })

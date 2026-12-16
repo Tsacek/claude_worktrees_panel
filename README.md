@@ -133,9 +133,12 @@ The host comes from the `origin` remote URL:
 ## Removing worktrees
 
 - **Remove All N…** (red) on the Ready to Remove header, or tick worktrees and **Remove N Selected…**.
-  Worktrees with uncommitted changes, unpushed commits, commits after their merged PR, a session active
-  in the last 15 minutes, the main checkout and the session's own worktree cannot be picked (their dim
-  box says why on hover or a press, and the details say it too).
+  Worktrees with uncommitted changes, commits on no branch, a session active in the last 15 minutes,
+  the main checkout and the session's own worktree cannot be picked (their dim box says why on hover or
+  a press, and the details say it too).
+- A worktree with unpushed commits can be removed, though **Remove All** never takes it. The dialog
+  warns in red that those commits are only on this computer. Its local branch is always kept, whatever
+  the branch option says, and the result says how to open it again (`git worktree add`).
 - The dialog first checks each worktree with `scripts/remove-worktrees.ps1 -DryRun` and lists what will
   be removed or skipped, with the space it frees. Options: delete the local branches, discard edits
   inside submodules, archive their sessions.

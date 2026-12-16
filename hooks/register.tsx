@@ -385,17 +385,20 @@ function activity(row: WtRow): number {
   return t
 }
 
-// Why a worktree cannot be picked for removal, or '' when it can. Nothing unpushed is ever offered.
+// Commits that only the local branch holds: removing the worktree keeps that branch, and the dialog warns.
+// A merged PR's are in the base; its remote branch is usually deleted, so they read as unpushed.
+function onlyLocal(row: WtRow): number {
+  return row.branch && row.status !== 'merged' ? row.unpushed : 0
+}
+
+// Why a worktree cannot be picked for removal, or '' when it can: what is in no commit, or in one no
+// branch holds, would be lost with the folder.
 function notRemovable(row: WtRow, cwd: string, now: number): string {
   if (row.main) return 'main checkout'
   if (normPath(row.path) === normPath(cwd)) return 'this session'
   if (row.status === 'missing') return ''
   if (row.sessions.some(s => !s.archived && now - (s.lastActivity || 0) < ACTIVE_MS)) return 'session active'
   if (row.dirtyFiles > 0) return 'uncommitted changes'
-  // A merged PR's commits are in the base; its remote branch is usually deleted, so they read as unpushed.
-  if (row.status === 'merged') return ''
-  if (row.status === 'local' || row.status === 'ahead' || row.unpushed > 0) return 'unpushed commits'
-  if (row.status === 'merged+') return 'commits after merge'
   if (row.status === 'detached') {
     if (row.orphans === 0) return ''
     return row.orphans ? `${plural(row.orphans, 'commit')} on no branch` : 'detached, not checked yet: refresh'
@@ -445,7 +448,7 @@ function newPrUrl(provider: WtProvider | undefined, base: string, branch: string
 }
 
 function branchAction(row: WtRow): WtBranchAction {
-  if (!row.branch || row.main) return 'none'
+  if (!row.branch || row.main || onlyLocal(row) > 0) return 'none'
   if (row.status === 'merged') return 'force' // squash-merged: git cannot see it as merged
   if (row.status === 'empty' || row.status === 'missing') return row.commits === 0 ? 'safe' : 'none'
   return 'none'
@@ -911,6 +914,7 @@ async function openConfirm($: Dollar, discardSubmodules: boolean): Promise<void>
         ok: j?.ok ?? false,
         reason: j?.reason ?? 'not checked',
         bytes: sizeOf(sizes, r.path),
+        unpushed: onlyLocal(r),
       }
     })
     await update($, confirmAtom, () => ({
@@ -951,6 +955,10 @@ async function confirmRemoval($: Dollar): Promise<void> {
       if (r.branchDeleted) branches++
       if (!r.ok) lines.push(`${name}: not removed, ${r.reason}`)
       else if (r.reason) lines.push(`${name}: ${r.reason}`)
+      // The pane lists worktrees, so this branch is in it no more: say how to get back to it.
+      if (r.removed && item?.unpushed) {
+        lines.push(`${name}: branch kept with ${plural(item.unpushed, 'unpushed commit')}. To open it again: git worktree add <folder> ${item.branch}`)
+      }
       if (r.branchError) lines.push(`${name}: branch kept, ${r.branchError.split('\n')[0]}`)
     }
     let archived = 0
@@ -1613,6 +1621,8 @@ export const register: Register = on => {
         </Box>
       )
 
+    const atRisk = confirm?.items.filter(i => i.ok && i.unpushed) ?? []
+    const atRiskCommits = atRisk.reduce((t, i) => t + (i.unpushed ?? 0), 0)
     const confirmView = confirm ? (
       <Box flexDirection="column" gap={1} borderStyle="round" borderColor="warning" paddingX={1}>
         <Text weight="semibold">
@@ -1626,13 +1636,25 @@ export const register: Register = on => {
               {i.name}
               {i.bytes ? `  (${fmtBytes(i.bytes)})` : ''}
               {i.ok ? (confirm.deleteBranches && i.branchAction !== 'none' ? '  + delete branch' : '') : `  - ${i.reason}`}
+              {i.ok && i.unpushed ? <Text color="warning">{`  - ${plural(i.unpushed, 'unpushed commit')}, branch kept`}</Text> : ''}
               {i.ok && i.reason ? <Text color="warning">{`  - ${i.reason}`}</Text> : ''}
             </Text>
           ))}
         </Box>
+        {atRisk.length > 0 ? (
+          <Box flexDirection="column">
+            <Text color="error" weight="semibold">
+              {`⚠ You can lose work: ${plural(atRiskCommits, 'commit')} in ${plural(atRisk.length, 'worktree')} ${atRiskCommits === 1 ? 'is' : 'are'} only on this computer.`}
+            </Text>
+            <Text>
+              The folder goes, the local branch stays with the commits, and this pane no longer lists it. Delete
+              that branch later and the work is gone. Push first to have a copy on origin.
+            </Text>
+          </Box>
+        ) : null}
         <Text dimColor>
-          Each folder is deleted with its build output. Links to shared data are unlinked first. Nothing
-          uncommitted or unpushed can be lost: such worktrees are skipped.
+          Each folder is deleted with its build output and other ignored files. Links to shared data are
+          unlinked first. Worktrees with uncommitted changes are skipped.
         </Text>
         <Box flexDirection="column">
           <Button
@@ -1662,7 +1684,7 @@ export const register: Register = on => {
             <Button
               key="do-remove"
               variant="primary"
-              label={`Remove ${confirm.items.filter(i => i.ok).length}`}
+              label={`Remove ${confirm.items.filter(i => i.ok).length}${atRisk.length > 0 ? ' Anyway' : ''}`}
               onPress={() => void confirmRemoval($)}
             />
           ) : null}
