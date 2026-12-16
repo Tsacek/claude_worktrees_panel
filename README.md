@@ -127,8 +127,8 @@ The host comes from the `origin` remote URL:
   a card at the top of the pane says how to fix it; **Store Token…** opens a window that asks for
   the token (hidden input), checks it and saves it. It never passes through the panel.
 - **GitHub** (`github.com`): the GitHub CLI and its own sign-in (`gh auth login`); no token to store.
-- **Anything else**: no PR data. A branch reaches Done only when it has no commits beyond the base, so a
-  squash-merged branch is not recognized as merged.
+- **Anything else**: no PR data. A branch reaches Ready to Remove only when it has no commits beyond the
+  base, so a squash-merged branch is not recognized as merged.
 
 ## Removing worktrees
 
