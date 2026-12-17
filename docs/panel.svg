@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="1490" viewBox="0 0 880 1490" role="img" aria-label="Mockup of the Worktrees pane: a storage bar split by group, a filter and sort control, and grouped lists of worktrees with their status in words and their next step as a text button, one of them opened to its changed files, unpushed commits, sessions and actions">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="1682" viewBox="0 0 880 1682" role="img" aria-label="Mockup of the Worktrees pane: a storage bar split by group, a filter and sort control, and grouped lists of worktrees with their status in words and their next step as a text button, one of them opened to its PR checks, work item, changed files, unpushed commits, sessions and actions, then local branches without a worktree and recently removed worktrees">
   <style>
     text { font-family: -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-size: 13px; fill: #FFFFFF; }
     .title { font-size: 22px; font-weight: 700; }
@@ -13,14 +13,16 @@
     .r { text-anchor: end; }
     .m { text-anchor: middle; }
   </style>
-  <rect x="0.5" y="0.5" width="879" height="1489" rx="12" fill="#000000" stroke="#2C2C2E"/>
+  <rect x="0.5" y="0.5" width="879" height="1681" rx="12" fill="#000000" stroke="#2C2C2E"/>
   <text x="24" y="46" class="title">Worktrees</text>
   <text x="24" y="67" class="s">D:\Git\app · base origin/main · updated 2m ago</text>
+  <rect x="540" y="84" width="116" height="28" rx="6" fill="rgba(120,120,128,0.24)"/>
+  <text x="598" y="103" class="m">New Worktree…</text>
   <rect x="664" y="84" width="92" height="28" rx="6" fill="rgba(120,120,128,0.24)"/>
   <text x="710" y="103" class="m">↻  Refresh</text>
   <rect x="764" y="84" width="92" height="28" rx="6" fill="rgba(120,120,128,0.24)"/>
   <text x="810" y="103" class="m">⇣  Fetch</text>
-  <rect x="24" y="84" width="588" height="28" rx="7" fill="rgba(120,120,128,0.24)"/><rect x="620" y="84" width="36" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><path d="M644 92 V99 H632 M636 95 L632 99 L636 103" fill="none" stroke="#FFFFFF" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="24" y="84" width="464" height="28" rx="7" fill="rgba(120,120,128,0.24)"/><rect x="496" y="84" width="36" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><path d="M520 92 V99 H508 M512 95 L508 99 L512 103" fill="none" stroke="#FFFFFF" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
   <circle cx="41" cy="97" r="5" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.5"/><path d="M45 101 L49 105" stroke="rgba(235,235,245,0.6)" stroke-width="1.5" stroke-linecap="round"/>
   <text x="58" y="102" class="s13">Search</text>
   <rect x="24" y="128" width="832" height="142" rx="10" fill="#1C1C1E"/>
@@ -42,14 +44,16 @@
   <text x="40" y="250">Build output<tspan class="s13">  ·  118 GB in 7 worktrees</tspan></text>
   <rect x="592" y="232" width="248" height="28" rx="6" fill="rgba(120,120,128,0.24)"/>
   <text x="716" y="251" class="m">Delete Idle Build Output · 84 GB…</text>
-  <rect x="24" y="290" width="400" height="28" rx="7" fill="rgba(120,120,128,0.24)"/>
+  <rect x="24" y="290" width="500" height="28" rx="7" fill="rgba(120,120,128,0.24)"/>
   <rect x="26" y="292" width="96" height="24" rx="5" fill="#636366"/>
   <text x="74" y="309" class="m">All <tspan class="s13 num">11</tspan></text>
   <text x="174" y="309" class="m">Needs You <tspan class="s13 num">3</tspan></text>
   <text x="274" y="309" class="m">In Review <tspan class="s13 num">2</tspan></text>
   <text x="374" y="309" class="m">Ready <tspan class="s13 num">4</tspan></text>
+  <text x="474" y="309" class="m">Stale <tspan class="s13 num">1</tspan></text>
   <line x1="224" y1="297" x2="224" y2="311" stroke="rgba(235,235,245,0.3)"/>
   <line x1="324" y1="297" x2="324" y2="311" stroke="rgba(235,235,245,0.3)"/>
+  <line x1="424" y1="297" x2="424" y2="311" stroke="rgba(235,235,245,0.3)"/>
   <text x="756" y="309" class="s13 r">Sort by</text>
   <rect x="764" y="290" width="92" height="28" rx="6" fill="rgba(120,120,128,0.24)"/>
   <text x="776" y="309">Recent</text>
@@ -57,7 +61,7 @@
   <circle cx="30" cy="347.5" r="4" fill="#FF9F0A"/>
   <path d="M42 344 L46 348 L50 344" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
   <text x="58" y="352" class="h">Needs You<tspan class="s13 num" font-weight="400">  3 · 52 GB</tspan></text>
-  <clipPath id="card"><rect x="24" y="364" width="832" height="552" rx="10"/></clipPath><rect x="24" y="364" width="832" height="552" rx="10" fill="#1C1C1E"/>
+  <clipPath id="card"><rect x="24" y="364" width="832" height="592" rx="10"/></clipPath><rect x="24" y="364" width="832" height="592" rx="10" fill="#1C1C1E"/>
   <rect x="24" y="364" width="3" height="32" fill="#FFFFFF" clip-path="url(#card)"/>
   <rect x="40.5" y="373.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)" opacity="0.45"/>
   <path d="M64 376 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
@@ -80,128 +84,151 @@
   <text x="840" y="416.5" class="act r">Commit 3 Files</text>
   <text x="84" y="452" class="s">6 commits, +3612 -4188 in 48 files  ·  1 unpushed  ·  uncommitted: 3 files +41 -7  ·  12 behind base  ·  last commit 2h ago</text>
   <text x="84" y="472" class="act">PR 212 · Write exports as a stream (active)</text>
-  <text x="84" y="492" class="s">kept from cleanup: uncommitted changes</text>
-  <text x="84" y="512" class="mono s13">D:\Git\app\.claude\worktrees\faster-export</text>
-  <text x="84" y="544" class="h">Uncommitted Changes<tspan class="s13 num" font-weight="400">  3</tspan></text>
-  <text x="104" y="566" class="s13">modified</text>
-  <rect x="84.5" y="556" width="11" height="11" rx="2" fill="none" stroke="#3F9EFF"/><path d="M87 561.7 l2.2 2.3 l4 -5" fill="none" stroke="#3F9EFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="168" y="566" class="mono">src/export/writer.ts</text>
-  <text x="104" y="588" class="s13">new</text>
-  <rect x="84.5" y="578" width="11" height="11" rx="2" fill="none" stroke="#3F9EFF"/><path d="M87 583.7 l2.2 2.3 l4 -5" fill="none" stroke="#3F9EFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="168" y="588" class="mono">src/export/stream.ts</text>
-  <text x="104" y="610" class="s13">modified</text>
-  <rect x="84.5" y="600" width="11" height="11" rx="2" fill="none" stroke="rgba(235,235,245,0.6)"/>
-  <text x="168" y="610" class="mono s13">package-lock.json</text>
-  <rect x="84" y="624" width="330" height="28" rx="7" fill="rgba(120,120,128,0.24)"/>
-  <text x="96" y="643" class="s13">Commit message</text>
-  <rect x="422" y="624" width="116" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="480" y="643" class="m">Commit 2 Files</text>
-  <rect x="546" y="624" width="124" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="608" y="643" class="m" style="fill:#FF453A">Discard 2 Files…</text>
-  <text x="84" y="684" class="h">Unpushed Commits<tspan class="s13 num" font-weight="400">  1</tspan></text>
-  <text x="84" y="706" class="mono s13">4e1a09c</text>
-  <text x="152" y="706">Write rows as they come, not the whole file at once</text>
-  <rect x="84" y="720" width="112" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="140" y="739" class="m">Push 1 Commit</text>
-  <circle cx="88" cy="776" r="3" fill="rgba(235,235,245,0.6)"/>
-  <rect x="100" y="762" width="136" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="168" y="781" class="m">Faster export<tspan class="s13"> · 2h</tspan></text>
-  <rect x="84" y="804" width="84" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="126" y="823" class="m">Copy Path</text>
-  <rect x="176" y="804" width="98" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="225" y="823" class="m">Copy Branch</text>
-  <rect x="282" y="804" width="124" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="344" y="823" class="m">Show in Explorer</text>
-  <rect x="414" y="804" width="124" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="476" y="823" class="m">Open in VS Code</text>
-  <rect x="546" y="804" width="74" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="583" y="823" class="m">Refresh</text>
-  <rect x="84" y="840" width="206" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="187" y="859" class="m">Delete Build Output · 12 GB…</text>
-  <rect x="40.5" y="893.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
-  <path d="M64 896 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="84" y="904.5" class="mono">alex/csv-import</text>
-  <text x="360" y="904.5" class="s">PR #209</text>
-  <text x="600" y="904.5" class="s13 num r">+1.1k  −220</text>
-  <text x="652" y="904.5" class="s13 num r">1d</text>
-  <text x="726" y="904.5" class="s13 num r">25 GB</text>
-  <text x="840" y="904.5" class="act r">Reply</text>
-  <circle cx="30" cy="945.5" r="4" fill="#5E5CE6"/>
-  <path d="M42 942 L46 946 L50 942" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="58" y="950" class="h">In Review<tspan class="s13 num" font-weight="400">  2 · 48 GB</tspan></text>
-  <rect x="24" y="962" width="832" height="64" rx="10" fill="#1C1C1E"/>
-  <rect x="40.5" y="971.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
-  <path d="M64 974 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="84" y="982.5" class="mono">sam/dark-mode</text>
-  <text x="360" y="982.5" class="s">PR #198</text>
-  <text x="600" y="982.5" class="s13 num r">+842  −97</text>
-  <text x="652" y="982.5" class="s13 num r">3h</text>
-  <text x="726" y="982.5" class="s13 num r">21 GB</text>
-  <rect x="40.5" y="1003.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
-  <path d="M64 1006 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="84" y="1014.5" class="mono">robin/cache-layer</text>
-  <text x="360" y="1014.5" class="s">Draft PR #205</text>
-  <text x="600" y="1014.5" class="s13 num r">+2.3k  −1.8k</text>
-  <text x="652" y="1014.5" class="s13 num r">2d</text>
-  <text x="726" y="1014.5" class="s13 num r">27 GB</text>
-  <text x="840" y="1014.5" class="act r">Rebase</text>
-  <circle cx="30" cy="1055.5" r="4" fill="#8E8E93"/>
-  <path d="M42 1052 L46 1056 L50 1052" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="58" y="1060" class="h">Pushed, No PR<tspan class="s13 num" font-weight="400">  1 · 15 GB</tspan></text>
-  <rect x="24" y="1072" width="832" height="32" rx="10" fill="#1C1C1E"/>
-  <rect x="40.5" y="1081.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
-  <path d="M64 1084 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="84" y="1092.5" class="mono">robin/docs-refresh</text>
-  <text x="360" y="1092.5" class="s">Pushed</text>
-  <rect x="225" y="1080" width="73" height="16" rx="8" fill="rgba(120,120,128,0.24)"/>
-  <text x="261.5" y="1092" class="tag m" style="fill:rgba(235,235,245,0.6)">No session</text>
-  <text x="600" y="1092.5" class="s13 num r">+64  −12</text>
-  <text x="652" y="1092.5" class="s13 num r">4d</text>
-  <text x="726" y="1092.5" class="s13 num r">15 GB</text>
-  <text x="840" y="1092.5" class="act r">Create PR</text>
-  <circle cx="30" cy="1133.5" r="4" fill="#30D158"/>
-  <path d="M42 1130 L46 1134 L50 1130" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="58" y="1138" class="h">Ready to Remove<tspan class="s13 num" font-weight="400">  4 · 77 GB</tspan></text>
-  <rect x="736" y="1119" width="120" height="26" rx="6" fill="rgba(120,120,128,0.24)"/>
-  <text x="796" y="1137" class="m" style="fill:#FF453A">Remove All 4…</text>
-  <rect x="24" y="1150" width="832" height="128" rx="10" fill="#1C1C1E"/>
-  <rect x="40.5" y="1159.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
-  <path d="M64 1162 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="84" y="1170.5" class="mono">alex/export-format</text>
-  <text x="360" y="1170.5" class="s">Merged #187</text>
-  <rect x="225" y="1158" width="107" height="16" rx="8" fill="rgba(120,120,128,0.24)"/>
-  <text x="278.5" y="1170" class="tag m" style="fill:rgba(235,235,245,0.6)">Session archived</text>
-  <text x="600" y="1170.5" class="s13 num r">+72  −30</text>
-  <text x="652" y="1170.5" class="s13 num r">6d</text>
-  <text x="726" y="1170.5" class="s13 num r">40 GB</text>
-  <rect x="40.5" y="1191.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
-  <path d="M64 1194 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="84" y="1202.5" class="mono">quirky-turing-4f2a1c</text>
-  <text x="360" y="1202.5" class="s">Detached, nothing unique</text>
-  <rect x="239" y="1190" width="73" height="16" rx="8" fill="rgba(120,120,128,0.24)"/>
-  <text x="275.5" y="1202" class="tag m" style="fill:rgba(235,235,245,0.6)">No session</text>
-  <text x="652" y="1202.5" class="s13 num r">8d</text>
-  <text x="726" y="1202.5" class="s13 num r">6.0 GB</text>
-  <rect x="40.5" y="1223.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
-  <path d="M64 1226 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="84" y="1234.5" class="mono">sam/retry-policy</text>
-  <text x="360" y="1234.5" class="s">Merged #176</text>
-  <rect x="210" y="1222" width="73" height="16" rx="8" fill="rgba(120,120,128,0.24)"/>
-  <text x="246.5" y="1234" class="tag m" style="fill:rgba(235,235,245,0.6)">No session</text>
-  <text x="600" y="1234.5" class="s13 num r">+210  −88</text>
-  <text x="652" y="1234.5" class="s13 num r">9d</text>
-  <text x="726" y="1234.5" class="s13 num r">22 GB</text>
-  <rect x="40.5" y="1255.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
-  <path d="M64 1258 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="84" y="1266.5" class="mono">spike-parser</text>
-  <text x="360" y="1266.5" class="s">Leftover files</text>
-  <text x="652" y="1266.5" class="s13 num r">21d</text>
-  <text x="726" y="1266.5" class="s13 num r">9.0 GB</text>
-  <circle cx="30" cy="1307.5" r="4" fill="rgba(235,235,245,0.3)"/>
-  <path d="M42 1304 L46 1308 L50 1304" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="58" y="1312" class="h">Main Checkout<tspan class="s13 num" font-weight="400">  1</tspan></text>
-  <rect x="24" y="1324" width="832" height="32" rx="10" fill="#1C1C1E"/>
-  <path d="M64 1336 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="84" y="1344.5" class="mono">main</text>
-  <text x="360" y="1344.5" class="s">Main checkout</text>
-  <text x="652" y="1344.5" class="s13 num r">1h</text>
-  <rect x="24.5" y="1384.5" width="11" height="11" rx="2" fill="none" stroke="rgba(235,235,245,0.6)"/>
-  <text x="42" y="1395" class="s13">Show archived sessions</text>
-  <rect x="204.5" y="1384.5" width="11" height="11" rx="2" fill="none" stroke="rgba(235,235,245,0.6)"/><path d="M207 1390.2 l2.2 2.3 l4 -5" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="222" y="1395" class="s13">Show the widget in every session</text>
-  <text x="462" y="1395" class="s13">Colors</text>
-  <rect x="510" y="1376" width="132" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="522" y="1395">Match the App</text><path d="M622 1386 l4 -4 l4 4 M622 1394 l4 4 l4 -4" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="24" y="1435" class="s13">Version 1.2.0</text>
-  <rect x="116" y="1416" width="118" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="175" y="1435" class="m">Update to 1.3.0</text>
-  <text x="24" y="1470" class="s">Mockup with made-up data. Click a row to open its details, as alex/faster-export here.</text>
+  <text x="84" y="492" class="s">Reviews: waiting for reviewers  ·  Checks: passing</text>
+  <text x="84" y="512" class="act">Product Backlog Item 4512 · Stream large exports (Active)</text>
+  <text x="84" y="532" class="s">kept from cleanup: uncommitted changes</text>
+  <text x="84" y="552" class="mono s13">D:\Git\app\.claude\worktrees\faster-export</text>
+  <text x="84" y="584" class="h">Uncommitted Changes<tspan class="s13 num" font-weight="400">  3</tspan></text>
+  <text x="104" y="606" class="s13">modified</text>
+  <rect x="84.5" y="596" width="11" height="11" rx="2" fill="none" stroke="#3F9EFF"/><path d="M87 601.7 l2.2 2.3 l4 -5" fill="none" stroke="#3F9EFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="168" y="606" class="mono">src/export/writer.ts</text>
+  <text x="326" y="606" class="s13">Diff</text>
+  <text x="104" y="628" class="s13">new</text>
+  <rect x="84.5" y="618" width="11" height="11" rx="2" fill="none" stroke="#3F9EFF"/><path d="M87 623.7 l2.2 2.3 l4 -5" fill="none" stroke="#3F9EFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="168" y="628" class="mono">src/export/stream.ts</text>
+  <text x="326" y="628" class="s13">Open</text>
+  <text x="104" y="650" class="s13">modified</text>
+  <rect x="84.5" y="640" width="11" height="11" rx="2" fill="none" stroke="rgba(235,235,245,0.6)"/>
+  <text x="168" y="650" class="mono s13">package-lock.json</text>
+  <text x="304" y="650" class="s13">Diff</text>
+  <rect x="84" y="664" width="330" height="28" rx="7" fill="rgba(120,120,128,0.24)"/>
+  <text x="96" y="683" class="s13">Commit message</text>
+  <rect x="422" y="664" width="116" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="480" y="683" class="m">Commit 2 Files</text>
+  <rect x="546" y="664" width="128" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="610" y="683" class="m">Suggest Message</text>
+  <rect x="682" y="664" width="124" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="744" y="683" class="m" style="fill:#FF453A">Discard 2 Files…</text>
+  <text x="84" y="724" class="h">Unpushed Commits<tspan class="s13 num" font-weight="400">  1</tspan></text>
+  <text x="84" y="746" class="mono s13">4e1a09c</text>
+  <text x="152" y="746">Write rows as they come, not the whole file at once</text>
+  <rect x="84" y="760" width="112" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="140" y="779" class="m">Push 1 Commit</text>
+  <circle cx="88" cy="816" r="3" fill="rgba(235,235,245,0.6)"/>
+  <rect x="100" y="802" width="136" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="168" y="821" class="m">Faster export<tspan class="s13"> · 2h</tspan></text>
+  <rect x="84" y="844" width="84" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="126" y="863" class="m">Copy Path</text>
+  <rect x="176" y="844" width="98" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="225" y="863" class="m">Copy Branch</text>
+  <rect x="282" y="844" width="124" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="344" y="863" class="m">Show in Explorer</text>
+  <rect x="414" y="844" width="124" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="476" y="863" class="m">Open in VS Code</text>
+  <rect x="546" y="844" width="74" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="583" y="863" class="m">Refresh</text>
+  <rect x="84" y="880" width="206" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="187" y="899" class="m">Delete Build Output · 12 GB…</text>
+  <rect x="40.5" y="933.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
+  <path d="M64 936 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="944.5" class="mono">alex/csv-import</text>
+  <text x="360" y="944.5" class="s">Checks failing #209</text>
+  <text x="600" y="944.5" class="s13 num r">+1.1k  −220</text>
+  <text x="652" y="944.5" class="s13 num r">1d</text>
+  <text x="726" y="944.5" class="s13 num r">25 GB</text>
+  <text x="840" y="944.5" class="act r">Fix Checks</text>
+  <circle cx="30" cy="985.5" r="4" fill="#5E5CE6"/>
+  <path d="M42 982 L46 986 L50 982" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="990" class="h">In Review<tspan class="s13 num" font-weight="400">  2 · 48 GB</tspan></text>
+  <rect x="24" y="1002" width="832" height="64" rx="10" fill="#1C1C1E"/>
+  <rect x="40.5" y="1011.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
+  <path d="M64 1014 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="1022.5" class="mono">sam/dark-mode</text>
+  <text x="360" y="1022.5" class="s">Approved #198</text>
+  <text x="600" y="1022.5" class="s13 num r">+842  −97</text>
+  <text x="652" y="1022.5" class="s13 num r">3h</text>
+  <text x="726" y="1022.5" class="s13 num r">21 GB</text>
+  <rect x="40.5" y="1043.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
+  <path d="M64 1046 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="1054.5" class="mono">robin/cache-layer</text>
+  <text x="360" y="1054.5" class="s">Draft PR #205</text>
+  <text x="600" y="1054.5" class="s13 num r">+2.3k  −1.8k</text>
+  <text x="652" y="1054.5" class="s13 num r">2d</text>
+  <text x="726" y="1054.5" class="s13 num r">27 GB</text>
+  <text x="840" y="1054.5" class="act r">Rebase</text>
+  <circle cx="30" cy="1095.5" r="4" fill="#8E8E93"/>
+  <path d="M42 1092 L46 1096 L50 1092" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="1100" class="h">Pushed, No PR<tspan class="s13 num" font-weight="400">  1 · 15 GB</tspan></text>
+  <rect x="24" y="1112" width="832" height="32" rx="10" fill="#1C1C1E"/>
+  <rect x="40.5" y="1121.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
+  <path d="M64 1124 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="1132.5" class="mono">robin/docs-refresh</text>
+  <text x="360" y="1132.5" class="s">Pushed</text>
+  <rect x="225" y="1120" width="45" height="16" rx="8" fill="rgba(120,120,128,0.24)"/>
+  <text x="247.5" y="1132" class="tag m" style="fill:rgba(235,235,245,0.6)">Stale</text>
+  <text x="600" y="1132.5" class="s13 num r">+64  −12</text>
+  <text x="652" y="1132.5" class="s13 num r">34d</text>
+  <text x="726" y="1132.5" class="s13 num r">15 GB</text>
+  <text x="840" y="1132.5" class="act r">Create PR</text>
+  <circle cx="30" cy="1173.5" r="4" fill="#30D158"/>
+  <path d="M42 1170 L46 1174 L50 1170" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="1178" class="h">Ready to Remove<tspan class="s13 num" font-weight="400">  4 · 77 GB</tspan></text>
+  <rect x="736" y="1159" width="120" height="26" rx="6" fill="rgba(120,120,128,0.24)"/>
+  <text x="796" y="1177" class="m" style="fill:#FF453A">Remove All 4…</text>
+  <rect x="24" y="1190" width="832" height="128" rx="10" fill="#1C1C1E"/>
+  <rect x="40.5" y="1199.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
+  <path d="M64 1202 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="1210.5" class="mono">alex/export-format</text>
+  <text x="360" y="1210.5" class="s">Merged #187</text>
+  <rect x="225" y="1198" width="107" height="16" rx="8" fill="rgba(120,120,128,0.24)"/>
+  <text x="278.5" y="1210" class="tag m" style="fill:rgba(235,235,245,0.6)">Session archived</text>
+  <text x="600" y="1210.5" class="s13 num r">+72  −30</text>
+  <text x="652" y="1210.5" class="s13 num r">6d</text>
+  <text x="726" y="1210.5" class="s13 num r">40 GB</text>
+  <rect x="40.5" y="1231.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
+  <path d="M64 1234 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="1242.5" class="mono">quirky-turing-4f2a1c</text>
+  <text x="360" y="1242.5" class="s">Detached, nothing unique</text>
+  <rect x="239" y="1230" width="73" height="16" rx="8" fill="rgba(120,120,128,0.24)"/>
+  <text x="275.5" y="1242" class="tag m" style="fill:rgba(235,235,245,0.6)">No session</text>
+  <text x="652" y="1242.5" class="s13 num r">8d</text>
+  <text x="726" y="1242.5" class="s13 num r">6.0 GB</text>
+  <rect x="40.5" y="1263.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
+  <path d="M64 1266 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="1274.5" class="mono">sam/retry-policy</text>
+  <text x="360" y="1274.5" class="s">Merged #176</text>
+  <rect x="210" y="1262" width="73" height="16" rx="8" fill="rgba(120,120,128,0.24)"/>
+  <text x="246.5" y="1274" class="tag m" style="fill:rgba(235,235,245,0.6)">No session</text>
+  <text x="600" y="1274.5" class="s13 num r">+210  −88</text>
+  <text x="652" y="1274.5" class="s13 num r">9d</text>
+  <text x="726" y="1274.5" class="s13 num r">22 GB</text>
+  <rect x="40.5" y="1295.5" width="13" height="13" rx="3.5" fill="rgba(255,255,255,0.06)" stroke="rgba(235,235,245,0.45)"/>
+  <path d="M64 1298 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="1306.5" class="mono">spike-parser</text>
+  <text x="360" y="1306.5" class="s">Leftover files</text>
+  <text x="652" y="1306.5" class="s13 num r">21d</text>
+  <text x="726" y="1306.5" class="s13 num r">9.0 GB</text>
+  <circle cx="30" cy="1347.5" r="4" fill="rgba(235,235,245,0.3)"/>
+  <path d="M42 1344 L46 1348 L50 1344" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="1352" class="h">Main Checkout<tspan class="s13 num" font-weight="400">  1</tspan></text>
+  <rect x="24" y="1364" width="832" height="32" rx="10" fill="#1C1C1E"/>
+  <path d="M64 1376 l4 4 l-4 4" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="1384.5" class="mono">main</text>
+  <text x="360" y="1384.5" class="s">Main checkout</text>
+  <text x="652" y="1384.5" class="s13 num r">1h</text>
+  <circle cx="30" cy="1425.5" r="4" fill="#8E8E93"/>
+  <path d="M44 1420 L48 1424 L44 1428" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="1430" class="h">Branches Without Worktree<tspan class="s13 num" font-weight="400">  6</tspan></text>
+  <rect x="724" y="1411" width="132" height="26" rx="6" fill="rgba(120,120,128,0.24)"/>
+  <text x="790" y="1429" class="m" style="fill:#FF453A">Delete 4 Merged…</text>
+  <circle cx="30" cy="1459.5" r="4" fill="#8E8E93"/>
+  <path d="M42 1456 L46 1460 L50 1456" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="1464" class="h">Recently Removed<tspan class="s13 num" font-weight="400">  2</tspan></text>
+  <rect x="24" y="1476" width="832" height="72" rx="10" fill="#1C1C1E"/>
+  <text x="40" y="1500.5" class="mono">alex/old-report</text>
+  <text x="740" y="1500.5" class="s13 r">removed 1h ago · at 7c21e0a4 · branch deleted</text>
+  <text x="756" y="1500.5" class="act">Restore</text>
+  <text x="812" y="1500.5" class="s13">Forget</text>
+  <text x="40" y="1532.5" class="mono">sam/try-grpc</text>
+  <text x="740" y="1532.5" class="s13 r">removed 2d ago · at 03fd9b12</text>
+  <text x="756" y="1532.5" class="act">Restore</text>
+  <text x="812" y="1532.5" class="s13">Forget</text>
+  <rect x="24.5" y="1576.5" width="11" height="11" rx="2" fill="none" stroke="rgba(235,235,245,0.6)"/>
+  <text x="42" y="1587" class="s13">Show archived sessions</text>
+  <rect x="204.5" y="1576.5" width="11" height="11" rx="2" fill="none" stroke="rgba(235,235,245,0.6)"/><path d="M207 1582.2 l2.2 2.3 l4 -5" fill="none" stroke="rgba(235,235,245,0.6)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="222" y="1587" class="s13">Show the widget in every session</text>
+  <text x="462" y="1587" class="s13">Colors</text>
+  <rect x="510" y="1568" width="132" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="522" y="1587">Match the App</text><path d="M622 1578 l4 -4 l4 4 M622 1586 l4 4 l4 -4" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="24" y="1627" class="s13">Version 1.2.0</text>
+  <rect x="116" y="1608" width="118" height="28" rx="6" fill="rgba(120,120,128,0.24)"/><text x="175" y="1627" class="m">Update to 1.3.0</text>
+  <text x="24" y="1662" class="s">Mockup with made-up data. Click a row to open its details, as alex/faster-export here.</text>
 </svg>
