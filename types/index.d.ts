@@ -15,6 +15,57 @@ export type WtPr = {
   url: string
   target: string
   lastSource: string
+  /** The reviewers' verdict: approved, changes asked for (or rejected), or nobody has voted; '' unknown. */
+  review?: 'approved' | 'changes' | 'waiting' | ''
+  /** Checks or policies on its last commit; '' none or unknown. */
+  checks?: 'passing' | 'failing' | 'pending' | ''
+  /** It conflicts with its target and cannot merge as it is. */
+  conflicts?: boolean
+}
+
+/** The Azure DevOps work item a branch names ("feature/12345-x"). */
+export type WtWorkItem = {
+  id: number
+  url: string
+  /** '' when the token may not read work items: the link alone is known. */
+  title: string
+  state: string
+  type: string
+}
+
+/** A local branch no worktree has checked out. */
+export type WtBranch = {
+  name: string
+  lastCommit: number
+  subject: string
+  /** Its commits are all in the base. */
+  merged: boolean
+  /** It tracked a branch on origin that is gone (deleted when its PR completed, usually). */
+  gone: boolean
+  /** A branch of its name is on origin. */
+  remote: boolean
+  /** Commits not in the base. */
+  ahead: number
+  /** Commits on no remote branch and not in the base: deleting the branch loses them. */
+  unique: number
+}
+
+/** A worktree the pane removed, kept so it can be made again. */
+export type WtRemoved = {
+  path: string
+  branch: string
+  /** The commit it was at. */
+  head: string
+  at: number
+  /** Its branch was deleted with it. */
+  branchDeleted: boolean
+}
+
+/** Git-ignored folders found in a worktree that look like build output. */
+export type WtFound = {
+  path: string
+  items: { path: string; bytes: number }[]
+  at: number
 }
 
 export type WtStatus =
@@ -60,6 +111,8 @@ export type WtRow = {
   log?: string[]
   /** The first changed files as `git status --porcelain` lines ("XY path"), at most 100. */
   dirty?: string[]
+  /** The work item its branch names, on Azure DevOps. */
+  workItem?: WtWorkItem | null
 }
 
 /** Why PR status is missing or incomplete, from the scan's test call to the PR host. */
@@ -95,6 +148,8 @@ export type WtSnapshot = {
   disk?: { name: string; label: string; total: number; free: number } | null
   warnings: string[]
   worktrees: WtRow[]
+  /** Local branches no worktree has checked out; unset in scans from before it. */
+  branches?: WtBranch[]
 }
 
 /** How rows are ordered within each group. */
@@ -112,7 +167,7 @@ export type WtPrefs = {
 /** Groups the pane sorts worktrees into, in drawing order. */
 export type WtGroup = 'needs' | 'review' | 'pushed' | 'done' | 'main'
 
-export type WtFilter = 'all' | 'needs' | 'review' | 'done'
+export type WtFilter = 'all' | 'needs' | 'review' | 'done' | 'stale'
 
 export type WtView = {
   filter: WtFilter
@@ -129,6 +184,20 @@ export type WtView = {
   discard?: string
   /** The worktree path whose row asked for the removal last: its dialog opens there. '' for the heading. */
   at?: string
+  /** Per worktree path, the commit message typed so far. */
+  drafts?: Record<string, string>
+  /** The New Worktree form is open. */
+  creating?: boolean
+  /** Branch names picked in the branches card. */
+  branchPicks?: string[]
+  /** The branches card waits for a yes to delete the picked branches. */
+  branchAsk?: boolean
+  /** Unset: true. A new worktree gets a session started in it. */
+  newSession?: boolean
+  /** The branches card is unfolded. */
+  branchesOpen?: boolean
+  /** The recently removed card is unfolded. */
+  removedOpen?: boolean
 }
 
 /** The plugin's own versions. */
@@ -219,6 +288,9 @@ declare module 'claude-code' {
       prIssueHidden: string
       clean: Shaped<WtClean | null>
       version: Shaped<WtVersion>
+      removed: Shaped<WtRemoved[]>
+      found: Shaped<WtFound | null>
+      finding: boolean
     }
   }
 }

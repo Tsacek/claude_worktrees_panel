@@ -125,7 +125,10 @@ const BUILD_SIZES = {
 }
 
 // Seeds the stored state the pane reads; `busy` and `selected` stand for a running action.
-function seed(on: On, opts: { snap?: WtSnapshot; sizes?: object; busy?: string; selected?: string[]; cwd?: string; root?: string; confirm?: object } = {}) {
+function seed(
+  on: On,
+  opts: { snap?: WtSnapshot; sizes?: object; busy?: string; selected?: string[]; cwd?: string; root?: string; confirm?: object } = {},
+) {
   on('state.get', ($, e, next) => {
     if (e.key === 'snapshot') return { value: { value: { shape: 'snapshot-1', value: opts.snap ?? SNAP }, version: 1 } }
     if (opts.sizes && e.key === 'sizes') return { value: { value: { shape: 'sizes-1', value: opts.sizes }, version: 1 } }
@@ -268,6 +271,19 @@ test('line counts stay short', async ($, on) => {
 })
 
 // What the shell was asked to open: the session link or PR page a hint opens.
+// What the engine answers a session's start: the command and the tool registered, the pane opened.
+function startable(on: On): string[] {
+  const tools: string[] = []
+  on('command.register', ($, e) => ({ value: { command: e.name } }))
+  on('tool.register', ($, e) => {
+    tools.push(e.name)
+    return { value: { tool: `mcp__worktrees-panel__${e.name}` } } as never
+  })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  return tools
+}
+
 function opened(on: On): string[] {
   const runs: string[] = []
   on('process.run', ($, e) => {
@@ -278,13 +294,27 @@ function opened(on: On): string[] {
 }
 
 test('a step only a person can take opens the session waiting there', async ($, on) => {
+  const waiting = { ...SNAP.worktrees[0]!, dirtyFiles: 0, unpushed: 0 }
+  seed(on, { snap: { ...SNAP, worktrees: [waiting, SNAP.worktrees[1]!] } })
+  const runs = opened(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+
+  expect(await ui.find({ type: 'Text', text: /session waiting for you · click to open session: Faster export/ })).toBeTruthy()
+  await ui.press({ key: `step:${PR_PATH}` })
+  expect(runs.join('\n')).toContain('claude://claude.ai/epitaxy/local_1')
+  await ui.unmount()
+})
+
+test('the Commit step opens the commit box in the details, without a session', async ($, on) => {
   seed(on)
   const runs = opened(on)
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
 
-  expect(await ui.find({ type: 'Text', text: /commit 2 files · click to open session: Faster export/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /commit 2 files · click to open the commit box/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Input', key: `msg:${PR_PATH}` })).toBeFalsy()
   await ui.press({ key: `step:${PR_PATH}` })
-  expect(runs.join('\n')).toContain('claude://claude.ai/epitaxy/local_1')
+  expect(await ui.find({ type: 'Input', key: `msg:${PR_PATH}` })).toBeTruthy()
+  expect(runs.join('\n')).not.toContain('claude://')
   await ui.unmount()
 })
 
@@ -575,11 +605,12 @@ test('the desktop draws the pane as pictures, each part pressable', async ($, on
   expect(await ui.find({ type: 'Select', key: 'sort' })).toBeTruthy()
   // The drawing follows the app's light or dark mode.
   expect(await rowSource(ui, 'alex/FasterExport')).toContain('prefers-color-scheme:dark')
-  // The step opens the session waiting there; the row opens its details.
+  // The Commit step opens the details at the commit box; a press on the row folds them again.
   await ui.press({ key: `step:${PR_PATH}` })
-  expect(runs.join('\n')).toContain('claude://claude.ai/epitaxy/local_1')
-  await ui.press({ key: `row:${PR_PATH}` })
+  expect(runs.join('\n')).not.toContain('claude://')
   expect(await ui.find({ type: 'Button', key: 'sess:local_1' })).toBeTruthy()
+  await ui.press({ key: `row:${PR_PATH}` })
+  expect(await ui.find({ type: 'Button', key: 'sess:local_1' })).toBeFalsy()
   // The ready group unfolds to a row with a pick box and no step.
   expect((await alts()).some(a => a.startsWith('alex/ExportFormat'))).toBe(false)
   await ui.press({ key: 'fold:done' })
@@ -914,9 +945,7 @@ test('the pane shows its version and installs a newer one', async ($, on) => {
     return { value: { code: 1, signal: null } }
   })
   const runs = opened(on)
-  on('command.register', ($, e) => ({ value: { command: e.name } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  startable(on)
   await $.session.start({ cwd: ELSEWHERE, surface: 'vscode', isInteractive: true })
   await $.command.run(WORKTREES)
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
@@ -1006,6 +1035,9 @@ test('a worktree with unpushed commits is removed after a warning, its branch ke
   expect(scans).toBe(scansBefore)
   expect(asked[1]!.items).toEqual([{ path: PATH, branch: 'alex/LocalOnly', branchAction: 'none' }])
   expect(await ui.find({ type: 'Text', text: /branch kept with 3 unpushed commits\. To open it again: git worktree add <folder> alex\/LocalOnly/ })).toBeTruthy()
+  // It can be made again from the list of recent removals.
+  await ui.press({ key: 'fold:removed' })
+  expect(await ui.find({ type: 'Button', key: `restore:${PATH}` })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -1015,5 +1047,382 @@ test('removing a merged worktree warns of nothing', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect((await ui.find({ type: 'Button', key: 'do-remove' }))?.props.label).toBe('Remove 1')
   expect(await ui.find({ type: 'Text', text: /You can lose work/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+// A row with an open PR and nothing else to do in it.
+const prRow = (name: string, pr: object, rest: object = {}) => ({
+  ...SNAP.worktrees[0]!,
+  path: `${REPO}\\.claude\\worktrees\\${name}`,
+  name,
+  branch: `alex/${name}`,
+  dirtyFiles: 0,
+  dirty: [],
+  unpushed: 0,
+  sessions: [],
+  pr: { ...SNAP.worktrees[0]!.pr!, draft: false, ...pr },
+  ...rest,
+})
+
+// A session in the repository, its store and its clock: what an action that scans needs. After seed, which
+// answers the session's folders already, `seeded`.
+function live(on: On, seeded = false, stored?: Record<string, unknown>) {
+  if (!seeded) {
+    on('session.cwd', () => ({ value: ELSEWHERE }))
+    on('session.root', () => ({ value: ELSEWHERE }))
+  }
+  on('session.repo', () => ({ value: { root: REPO, remote: null, internal: false, name: 'app' } }))
+  mock.store(on, stored)
+  return mock.clock(on)
+}
+
+// The sessions the pane asks the app to start.
+function starts(on: On): Record<string, unknown>[] {
+  const calls: Record<string, unknown>[] = []
+  on('tool.call', ($, e) => {
+    calls.push(e as unknown as Record<string, unknown>)
+    return { result: {} } as never
+  })
+  return calls
+}
+
+test('a PR with conflicts, failing checks or changes asked for needs you; an approved one says so', async ($, on) => {
+  const conflict = prRow('Conflict', { id: 901, conflicts: true, target: 'main' })
+  const failing = prRow('Failing', { id: 902, checks: 'failing' }, { sessions: [{ id: 'local_9', title: 'CI', archived: false, lastActivity: 1795590000000, turns: 1, waiting: false }] })
+  const asked = prRow('Asked', { id: 903, review: 'changes', checks: 'passing' })
+  const approved = prRow('Approved', { id: 904, review: 'approved', checks: 'passing' })
+  seed(on, { snap: { ...SNAP, worktrees: [conflict, failing, asked, approved] } })
+  on('session.repo', () => ({ value: { root: REPO, remote: null, internal: false, name: 'app' } }))
+  const runs = opened(on)
+  const started = starts(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+
+  await ui.press({ key: 'filter:needs' })
+  expect(await ui.find({ type: 'Text', text: /^Conflicts #901$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Checks failing #902$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Changes requested #903$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /#904$/ })).toBeFalsy()
+  // No session there: the step starts one, told what to do.
+  expect(await ui.find({ type: 'Text', text: /PR #901 conflicts with main: merge or rebase · click to start a session to do it/ })).toBeTruthy()
+  await ui.press({ key: `step:${conflict.path}` })
+  expect(started).toHaveLength(1)
+  expect(started[0]).toMatchObject({ tool: 'mcp__ccd_session__start_session', cwd: conflict.path, initiation: 'user_asked', use_worktree: false, context: 'fresh' })
+  expect(String(started[0]!.prompt)).toContain('PR #901 conflicts with main')
+  expect(String(started[0]!.background).length).toBeGreaterThanOrEqual(80)
+  // A session there: the step opens it.
+  await ui.press({ key: `step:${failing.path}` })
+  expect(runs.join('\n')).toContain('claude://claude.ai/epitaxy/local_9')
+  await ui.press({ key: `row:${asked.path}` })
+  expect(await ui.find({ type: 'Text', text: /^Reviews: changes requested {2}· {2}Checks: passing$/ })).toBeTruthy()
+  // Any worktree's details start a session in it.
+  await ui.press({ key: `start:${asked.path}` })
+  expect(started[1]).toMatchObject({ cwd: asked.path })
+  await ui.press({ key: 'filter:review' })
+  expect(await ui.find({ type: 'Text', text: /^Approved #904$/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a scan says what changed since the last one', async ($, on) => {
+  const [pr, merged] = SNAP.worktrees
+  const quiet = { ...pr!, sessions: [{ ...pr!.sessions[0]!, waiting: false }] }
+  const asked = prRow('Asked', { id: 903, review: 'waiting' })
+  const first = { ...SNAP, worktrees: [quiet, asked, merged!] }
+  const second = {
+    ...SNAP,
+    generatedAt: SNAP.generatedAt + 1000,
+    worktrees: [{ ...pr!, pr: { ...pr!.pr!, status: 'completed' } }, { ...asked, pr: { ...asked.pr, review: 'changes' } }, merged!],
+  }
+  const clock = live(on)
+  const toasts: string[] = []
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  let scans = 0
+  on('process.spawn', async function* (_$, e) {
+    if (e.argv.some(a => a.endsWith('collect.ps1'))) yield { stream: 'stdout' as const, text: JSON.stringify(scans++ === 0 ? first : second) }
+    return { value: { code: 0, signal: null } }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'refresh' })
+  expect(toasts).toEqual([])
+  await ui.press({ key: 'refresh' })
+  expect(toasts).toEqual([
+    'PR #812 merged: alex/FasterExport can be removed\nA session in alex/FasterExport is waiting for you\nPR #903 (alex/Asked): changes requested',
+  ])
+  await clock.advance(11 * 60 * 1000)
+  await ui.unmount()
+})
+
+test('a branch naming a work item links to it in the details, and the search finds it', async ($, on) => {
+  const [pr, merged] = SNAP.worktrees
+  const wi = { id: 12345, url: 'https://dev.azure.com/acme/App/_workitems/edit/12345', title: 'Faster export', state: 'Active', type: 'Product Backlog Item' }
+  seed(on, { snap: { ...SNAP, provider: ADO, worktrees: [{ ...pr!, workItem: wi }, merged!] } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: `row:${PR_PATH}` })
+  const links = (await ui.findAll({ type: 'Link' })).map(l => String(l.props.label))
+  expect(links).toContain('Product Backlog Item 12345 · Faster export (Active)')
+  await ui.input({ key: 'search', text: '12345' })
+  expect(await ui.find({ type: 'Button', key: `row:${PR_PATH}` })).toBeTruthy()
+  await ui.input({ key: 'search', text: '54321' })
+  expect(await ui.find({ type: 'Button', key: `row:${PR_PATH}` })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('New Worktree makes a new branch from the base beside the others and starts a session in it', async ($, on) => {
+  const clock = live(on)
+  const runs: string[] = []
+  on('process.run', ($, e) => {
+    runs.push(e.argv.join(' '))
+    // Neither a local nor a remote branch of that name.
+    const code = e.argv.includes('rev-parse') ? 1 : 0
+    return { value: { exitCode: code, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => {
+    throw new Error('ENOENT')
+  })
+  const NEW = `${REPO}\\.claude\\worktrees\\alex-New`
+  const made = { ...SNAP.worktrees[1]!, path: NEW, name: 'alex-New', branch: 'alex/New', status: 'local' as const, commits: 0, unpushed: 0, pr: null }
+  on('process.spawn', async function* (_$, e) {
+    if (e.argv.some(a => a.endsWith('collect.ps1'))) {
+      yield { stream: 'stdout' as const, text: JSON.stringify(e.argv.includes('-Only') ? { ...SNAP, worktrees: [made] } : SNAP) }
+    }
+    return { value: { code: 0, signal: null } }
+  })
+  const started = starts(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: 'new' })
+  expect(await ui.find({ type: 'Text', text: /new branch from origin\/main\. The folder goes in C:\\src\\app\\\.claude\\worktrees\./ })).toBeTruthy()
+  await ui.input({ key: 'new-branch', text: 'alex/New' })
+  expect(runs).toContain(`git -C ${REPO} worktree add -b alex/New ${NEW} origin/main`)
+  expect(started[0]).toMatchObject({ tool: 'mcp__ccd_session__start_session', cwd: NEW, title: 'alex/New' })
+  expect(await ui.find({ type: 'Button', key: `row:${NEW}` })).toBeTruthy()
+  expect(await ui.find({ type: 'Input', key: 'new-branch' })).toBeFalsy()
+  await clock.advance(11 * 60 * 1000)
+  await ui.unmount()
+})
+
+test('Push and Pull steps run in place; a branch behind with commits of its own needs a session', async ($, on) => {
+  const base = { ...SNAP.worktrees[1]!, status: 'ahead' as const, remote: true, commits: 2, unpushed: 2, sessions: [] }
+  const A = `${REPO}\\.claude\\worktrees\\ahead`
+  const B = `${REPO}\\.claude\\worktrees\\behind`
+  const C = `${REPO}\\.claude\\worktrees\\both`
+  const ahead = { ...base, path: A, name: 'ahead', branch: 'alex/Ahead' }
+  const behind = { ...base, path: B, name: 'behind', branch: 'alex/Behind', status: 'pushed' as const, unpushed: 0, behindRemote: 3 }
+  const both = { ...base, path: C, name: 'both', branch: 'alex/Both', unpushed: 1, behindRemote: 1 }
+  const snap = { ...SNAP, worktrees: [ahead, behind, both] }
+  const clock = live(on)
+  const runs = opened(on)
+  on('process.spawn', async function* (_$, e) {
+    if (e.argv.some(a => a.endsWith('collect.ps1'))) yield { stream: 'stdout' as const, text: JSON.stringify(snap) }
+    return { value: { code: 0, signal: null } }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ type: 'Text', text: /push 2 · click to push to origin\/alex\/Ahead/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /pull 1: both sides have commits, merge or rebase · click to start a session to do it/ })).toBeTruthy()
+  await ui.press({ key: `step:${A}` })
+  expect(runs).toContain(`git -C ${A} push -u origin alex/Ahead`)
+  await ui.press({ key: `step:${B}` })
+  expect(runs).toContain(`git -C ${B} merge --ff-only origin/alex/Behind`)
+  await clock.advance(11 * 60 * 1000)
+  await ui.unmount()
+})
+
+test('Suggest Message fills the commit box from the ticked changes', async ($, on) => {
+  const pr = { ...SNAP.worktrees[0]!, dirty: [' M src/export.ts', '?? notes.txt'] }
+  seed(on, { snap: { ...SNAP, worktrees: [pr, SNAP.worktrees[1]!] } })
+  on('process.run', ($, e) => {
+    const out = e.argv.includes('diff') ? '--- a/src/export.ts\n+++ b/src/export.ts\n+fast' : e.argv.includes('log') ? 'Add a test\nFix the export' : ''
+    return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const asked: string[] = []
+  on('model.complete', ($, e) => {
+    asked.push(JSON.stringify(e))
+    return { value: { isAnswered: true, text: 'Speed up the export\n', usage: { input_tokens: 1, output_tokens: 1 } } } as never
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: `row:${PR_PATH}` })
+  await ui.press({ key: `suggest:${PR_PATH}` })
+  expect(asked).toHaveLength(1)
+  expect(asked[0]).toContain('+fast')
+  expect(asked[0]).toContain('notes.txt')
+  expect(asked[0]).toContain('Fix the export')
+  expect(asked[0]).toContain('"model":"haiku"')
+  expect((await ui.find({ type: 'Input', key: `msg:${PR_PATH}` }))?.props.value).toBe('Speed up the export')
+  await ui.unmount()
+})
+
+test('a changed file opens in VS Code: a modified one as a diff, a deleted one not at all', async ($, on) => {
+  const pr = { ...SNAP.worktrees[0]!, dirty: [' M src/export.ts', '?? notes.txt', ' D old.txt'] }
+  seed(on, { snap: { ...SNAP, worktrees: [pr, SNAP.worktrees[1]!] } })
+  const runs = opened(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: `row:${PR_PATH}` })
+  expect((await ui.find({ type: 'Button', key: `look:${PR_PATH}: M src/export.ts` }))?.props.label).toBe('Diff')
+  expect((await ui.find({ type: 'Button', key: `look:${PR_PATH}:?? notes.txt` }))?.props.label).toBe('Open')
+  expect(await ui.find({ type: 'Button', key: `look:${PR_PATH}: D old.txt` })).toBeFalsy()
+  await ui.press({ key: `look:${PR_PATH}: M src/export.ts` })
+  expect(runs[0]).toMatch(/scripts\/open-diff\.ps1 -Dir .+quiet-river-0f8964 -File src\/export\.ts$/)
+  await ui.press({ key: `look:${PR_PATH}:?? notes.txt` })
+  expect(runs[1]).toBe(`cmd.exe /c code -g ${PR_PATH}\\notes.txt`)
+  await ui.unmount()
+})
+
+test('a worktree left alone for a month is marked stale, with a filter of its own', async ($, on) => {
+  const OLD = `${REPO}\\.claude\\worktrees\\old`
+  const old = { ...SNAP.worktrees[1]!, path: OLD, name: 'old', branch: 'alex/Old', status: 'pushed' as const, remote: true, unpushed: 0, lastCommit: Date.now() - 40 * 86400000 }
+  seed(on, { snap: { ...SNAP, worktrees: [SNAP.worktrees[0]!, old, SNAP.worktrees[1]!] } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /^Stale$/ })).toBeTruthy()
+  await ui.press({ key: 'filter:stale' })
+  expect(await ui.find({ type: 'Button', key: `row:${OLD}` })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: `row:${PR_PATH}` })).toBeFalsy()
+  await ui.unmount()
+  const d = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await rowSource(d, 'alex/Old')).toContain('>Stale<')
+  await d.unmount()
+})
+
+test('branches without a worktree are deleted after a yes, merged ones in one press, lost commits in red', async ($, on) => {
+  const at = 1795500000000
+  const branches = [
+    { name: 'alex/Merged', lastCommit: at, subject: 'a', merged: true, gone: false, remote: false, ahead: 0, unique: 0 },
+    { name: 'alex/Gone', lastCommit: at, subject: 'b', merged: false, gone: true, remote: false, ahead: 2, unique: 0 },
+    { name: 'alex/Local', lastCommit: at, subject: 'c', merged: false, gone: false, remote: false, ahead: 3, unique: 3 },
+  ]
+  const clock = live(on)
+  const runs = opened(on)
+  on('fs.stat', () => {
+    throw new Error('ENOENT')
+  })
+  on('process.spawn', async function* (_$, e) {
+    // The one-worktree read after Open as Worktree finds alex/Local checked out there.
+    const made = { ...SNAP.worktrees[1]!, path: `${REPO}\\.claude\\worktrees\\alex-Local`, name: 'alex-Local', branch: 'alex/Local' }
+    if (e.argv.some(a => a.endsWith('collect.ps1')))
+      yield { stream: 'stdout' as const, text: JSON.stringify(e.argv.includes('-Only') ? { ...SNAP, worktrees: [made] } : { ...SNAP, branches }) }
+    return { value: { code: 0, signal: null } }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ type: 'Text', text: /^Branches Without Worktree$/ })).toBeTruthy()
+  await ui.press({ key: 'pill:branches' })
+  expect(await ui.find({ type: 'Text', text: /^Delete 2 local branches\?$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /on no remote/ })).toBeFalsy()
+  await ui.press({ key: 'bdel-yes' })
+  expect(runs).toContain(`git -C ${REPO} branch -D alex/Merged`)
+  expect(runs).toContain(`git -C ${REPO} branch -D alex/Gone`)
+  await ui.press({ key: 'bpick:alex/Local' })
+  await ui.press({ key: 'bdel' })
+  expect(await ui.find({ type: 'Text', text: /^⚠ 3 commits in 1 branch are on no remote and not in the base: deleting loses them\.$/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Button', key: 'bdel-yes' }))?.props.label).toBe('Delete 1 Branch Anyway')
+  await ui.press({ key: 'bdel-no' })
+  // Or opened as a worktree again.
+  await ui.press({ key: 'bopen:alex/Local' })
+  expect(runs).toContain(`git -C ${REPO} worktree add ${REPO}\\.claude\\worktrees\\alex-Local alex/Local`)
+  expect(await ui.find({ type: 'Button', key: 'bopen:alex/Local' })).toBeFalsy()
+  await clock.advance(11 * 60 * 1000)
+  await ui.unmount()
+})
+
+test('a repository without build folders in its config finds them and saves the config', async ($, on) => {
+  const snap = { ...SNAP, build: { dirs: [], binaries: [] } }
+  seed(on, { snap })
+  const clock = live(on, true)
+  on('fs.read', ($, e, next) => {
+    if (e.path.endsWith('worktrees-panel.json')) throw new Error('ENOENT')
+    return next(e)
+  })
+  const writes: { path: string; text: string }[] = []
+  on('fs.write', ($, e) => {
+    writes.push({ path: e.path, text: e.text })
+    return { value: { version: 1 } } as never
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('process.spawn', async function* (_$, e) {
+    if (e.argv.some(a => a.endsWith('find-build.ps1'))) {
+      yield { stream: 'stdout' as const, text: JSON.stringify([{ path: 'out/app/obj', bytes: 3 * 2 ** 30 }, { path: 'out/app/bin', bytes: 2 ** 30 }]) }
+    }
+    if (e.argv.some(a => a.endsWith('collect.ps1'))) yield { stream: 'stdout' as const, text: JSON.stringify(snap) }
+    return { value: { code: 0, signal: null } }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'find-build' })
+  expect(await ui.find({ type: 'Text', text: /^Found 4\.0 GB of build output in / })).toBeTruthy()
+  await ui.press({ key: 'found-save' })
+  expect(writes[0]!.path).toBe(`${REPO}\\.claude\\worktrees-panel.json`)
+  expect(JSON.parse(writes[0]!.text)).toEqual({ buildDirs: ['out/app/obj'], binaryDirs: ['out/app/bin'] })
+  await clock.advance(11 * 60 * 1000)
+  await ui.unmount()
+})
+
+test('a removed worktree is restored on its branch', async ($, on) => {
+  const GONE = `${REPO}\\.claude\\worktrees\\gone`
+  const removed = [{ path: GONE, branch: 'alex/Gone', head: 'abc1234567', at: Date.now() - 60 * 1000, branchDeleted: false }]
+  const clock = live(on, false, { [`removed:${REPO.toLowerCase()}`]: removed })
+  const runs = opened(on)
+  startable(on)
+  on('fs.read', ($, e, next) => (e.path.endsWith('plugin.json') ? { value: JSON.stringify({ version: '0.1.9' }) } : next(e)))
+  on('fs.stat', () => {
+    throw new Error('ENOENT')
+  })
+  on('process.spawn', async function* (_$, e) {
+    if (e.argv.some(a => a.endsWith('collect.ps1'))) yield { stream: 'stdout' as const, text: JSON.stringify(SNAP) }
+    return { value: { code: 0, signal: null } }
+  })
+  await $.session.start({ cwd: ELSEWHERE, surface: 'vscode', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: 'fold:removed' })
+  expect(await ui.find({ type: 'Text', text: /^removed 1m ago · at abc12345$/ })).toBeTruthy()
+  await ui.press({ key: `restore:${GONE}` })
+  expect(runs).toContain(`git -C ${REPO} worktree add ${GONE} alex/Gone`)
+  await clock.advance(11 * 60 * 1000)
+  await ui.unmount()
+})
+
+test('Claude reads the worktrees through a tool of the pane', async ($, on) => {
+  seed(on)
+  const clock = live(on, true)
+  const tools = startable(on)
+  on('fs.read', ($, e, next) => (e.path.endsWith('plugin.json') ? { value: JSON.stringify({ version: '0.1.9' }) } : next(e)))
+  await $.session.start({ cwd: ELSEWHERE, surface: 'desktop', isInteractive: true })
+  expect(tools).toEqual(['worktrees_status'])
+  const r = (await $.tool.call({ tool: 'mcp__worktrees-panel__worktrees_status', filter: 'needs' } as never)) as { content?: { text: string }[] }
+  const text = r.content?.[0]?.text ?? ''
+  expect(text).toContain('Needs You (1):')
+  expect(text).toContain('- alex/FasterExport: Draft PR #812; 2 uncommitted files; 2 unpushed; next: commit 2 files')
+  expect(text).not.toContain('alex/ExportFormat')
+  await clock.advance(11 * 60 * 1000)
+})
+
+test('/worktrees takes a filter, clean and new, and says which it knows', async ($, on) => {
+  seed(on)
+  const clock = live(on, true)
+  startable(on)
+  opened(on)
+  on('fs.read', ($, e, next) => (e.path.endsWith('plugin.json') ? { value: JSON.stringify({ version: '0.1.9' }) } : next(e)))
+  on('process.spawn', async function* (_$, e) {
+    if (e.argv.some(a => a.endsWith('collect.ps1'))) yield { stream: 'stdout' as const, text: JSON.stringify(SNAP) }
+    if (e.argv.some(a => a.endsWith('remove-worktrees.ps1'))) {
+      const items = JSON.parse(String(e.input)) as { path: string; branch: string }[]
+      yield { stream: 'stdout' as const, text: JSON.stringify(items.map(i => ({ ...i, ok: true, reason: '', removed: false, branchDeleted: false, branchError: '' }))) }
+    }
+    return { value: { code: 0, signal: null } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: ELSEWHERE, surface: 'vscode', isInteractive: true })
+  const bogus = (await $.command.run({ ...WORKTREES, args: 'bogus' })) as { text?: string }
+  expect(bogus.text).toMatch(/^Unknown option "bogus"/)
+  await $.command.run({ ...WORKTREES, args: 'review' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /^Ready to Remove$/ })).toBeFalsy()
+  const clean = (await $.command.run({ ...WORKTREES, args: 'clean' })) as { text?: string }
+  expect(clean.text).toBe('1 worktree ready to remove: confirm in the pane.')
+  expect((await ui.find({ type: 'Button', key: 'do-remove' }))?.props.label).toBe('Remove 1')
+  await $.command.run({ ...WORKTREES, args: 'new' })
+  expect(await ui.find({ type: 'Input', key: 'new-branch' })).toBeTruthy()
+  await clock.advance(11 * 60 * 1000)
   await ui.unmount()
 })

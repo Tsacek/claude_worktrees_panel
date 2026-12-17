@@ -155,6 +155,25 @@ $adoLookup = {
     # Prefer an active PR, then the newest one.
     $pick = $all | Where-Object { $_.status -eq 'active' } | Select-Object -First 1
     if (-not $pick) { $pick = $all | Sort-Object creationDate -Descending | Select-Object -First 1 }
+    $review = ''; $checks = ''; $conflicts = $false
+    if ($pick.status -eq 'active') {
+        $votes = @(foreach ($v in $pick.reviewers) { [int]$v.vote })
+        $required = @(foreach ($v in $pick.reviewers) { if ($v.isRequired -and [int]$v.vote -eq 0) { $v } })
+        $review = if (@($votes | Where-Object { $_ -lt 0 }).Count) { 'changes' }
+            elseif ($required.Count -or -not @($votes | Where-Object { $_ -ne 0 }).Count) { 'waiting' }
+            else { 'approved' }
+        $conflicts = [string]$pick.mergeStatus -eq 'conflicts'
+        # Build and status policies only. A failed call (the token may not read policies) leaves checks unknown.
+        $types = '0609b952-1397-4640-95ec-e00a01b2c241', 'cbdc66da-9728-4af8-aada-9a5a32e4a226'
+        $art = [uri]::EscapeDataString("vstfs:///CodeReview/CodeReviewId/$($pick.repository.project.id)/$($pick.pullRequestId)")
+        try {
+            $ev = Invoke-RestMethod -Uri "$($provider.api -replace '/git/repositories/[^/]+$', '')/policy/evaluations?artifactId=$art&api-version=7.1-preview.1" -Headers @{ Authorization = $auth } -TimeoutSec 20
+            $st = @(foreach ($e in $ev.value) { if ($types -contains [string]$e.configuration.type.id) { [string]$e.status } })
+            $checks = if ($st -contains 'rejected' -or $st -contains 'broken') { 'failing' }
+                elseif ($st -contains 'queued' -or $st -contains 'running') { 'pending' }
+                elseif ($st -contains 'approved') { 'passing' } else { '' }
+        } catch { }
+    }
     return [pscustomobject]@{
         id         = [int]$pick.pullRequestId
         title      = [string]$pick.title
@@ -163,13 +182,16 @@ $adoLookup = {
         url        = "$($provider.web)/pullrequest/$($pick.pullRequestId)"
         target     = ([string]$pick.targetRefName) -replace '^refs/heads/', ''
         lastSource = [string]$pick.lastMergeSourceCommit.commitId
+        review     = $review
+        checks     = $checks
+        conflicts  = $conflicts
     }
 }
 
 # GitHub through the gh CLI and its own sign-in; states are mapped to the Azure DevOps words.
 $ghLookup = {
     param($branch, $auth, $provider)
-    $out = & gh pr list -R $provider.api --head $branch --state all --limit 10 --json number,title,state,isDraft,url,baseRefName,headRefOid,createdAt 2>$null
+    $out = & gh pr list -R $provider.api --head $branch --state all --limit 10 --json number,title,state,isDraft,url,baseRefName,headRefOid,createdAt,reviewDecision,statusCheckRollup,mergeable 2>$null
     if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ error = "gh pr list failed (exit $LASTEXITCODE)" } }
     # PowerShell 5.1 emits a JSON array as one object: assign first, then wrap.
     $parsed = ($out | Out-String) | ConvertFrom-Json
@@ -178,6 +200,17 @@ $ghLookup = {
     $pick = $all | Where-Object { $_.state -eq 'OPEN' } | Select-Object -First 1
     if (-not $pick) { $pick = $all | Sort-Object createdAt -Descending | Select-Object -First 1 }
     $status = switch ([string]$pick.state) { 'OPEN' { 'active' } 'MERGED' { 'completed' } default { 'abandoned' } }
+    $review = ''; $checks = ''; $conflicts = $false
+    if ($status -eq 'active') {
+        $review = switch ([string]$pick.reviewDecision) { 'APPROVED' { 'approved' } 'CHANGES_REQUESTED' { 'changes' } 'REVIEW_REQUIRED' { 'waiting' } default { '' } }
+        # A CheckRun has a status and, once completed, a conclusion; a StatusContext has a state.
+        $words = @(foreach ($c in $pick.statusCheckRollup) { if ($c.state) { [string]$c.state } elseif ([string]$c.status -ne 'COMPLETED') { 'PENDING' } else { [string]$c.conclusion } })
+        $failed = @($words | Where-Object { $_ -in 'FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE' })
+        $checks = if ($failed.Count) { 'failing' }
+            elseif ($words -contains 'PENDING' -or $words -contains 'EXPECTED') { 'pending' }
+            elseif ($words.Count) { 'passing' } else { '' }
+        $conflicts = [string]$pick.mergeable -eq 'CONFLICTING'
+    }
     return [pscustomobject]@{
         id         = [int]$pick.number
         title      = [string]$pick.title
@@ -186,6 +219,9 @@ $ghLookup = {
         url        = [string]$pick.url
         target     = [string]$pick.baseRefName
         lastSource = [string]$pick.headRefOid
+        review     = $review
+        checks     = $checks
+        conflicts  = $conflicts
     }
 }
 
@@ -316,7 +352,7 @@ foreach ($wt in $worktrees) {
         path = $dir; name = (Split-Path $dir -Leaf); branch = $wt.branch; head = $wt.head
         detached = [bool]$wt.detached; main = [bool]$isMain
         status = ''; detail = ''; commits = 0; unpushed = 0; behindRemote = 0; behindBase = 0
-        remote = $false; pr = $null; leftover = $false; orphans = $null
+        remote = $false; pr = $null; leftover = $false; orphans = $null; workItem = $null
         files = 0; ins = 0; del = 0; dirtyFiles = 0; dirtyIns = 0; dirtyDel = 0; lastCommit = [int64]0
         sessions = @(); log = @(); dirty = @()
     }
@@ -397,6 +433,50 @@ foreach ($wt in $worktrees) {
     }
 }
 
+# Local branches no worktree has checked out, newest first, while the PR lookups finish. The commits a
+# branch alone holds (on no remote, not in the base) come from one walk over them all: a rev-list per
+# branch costs a git call each, seconds in a repository with a hundred branches.
+$branches = @()
+if (-not $Only) {
+    Write-Step $worktrees.Count $stepTotal 'reading other branches'
+    $skip = @{ $Base = $true }
+    foreach ($wt in $worktrees) { if ($wt.branch) { $skip[$wt.branch] = $true } }
+    $tips = @{}
+    $fmt = "--format=%(refname:lstrip=2)%09%(objectname)%09%(committerdate:unix)%09%(upstream:short)%09%(upstream:track)%09%(ahead-behind:$baseRef)%09%(subject)"
+    $all = foreach ($line in (Invoke-Git $Repo @('for-each-ref', $fmt, 'refs/heads'))) {
+        $p = $line -split "`t", 7
+        if ($p.Count -lt 7 -or $skip.ContainsKey($p[0])) { continue }
+        $ahead = [int](($p[5] -split ' ')[0])
+        $tips[$p[0]] = $p[1]
+        [pscustomobject]@{
+            name = $p[0]; lastCommit = [int64]$p[2] * 1000; subject = $p[6]; merged = $ahead -eq 0
+            gone = [bool]$p[3] -and $p[4] -like '*gone*'; remote = $remoteHeads.ContainsKey($p[0]); ahead = $ahead; unique = 0
+        }
+    }
+    $branches = @($all | Sort-Object lastCommit -Descending | Select-Object -First 300)
+    if (@($branches | Where-Object { $_.ahead -gt 0 }).Count) {
+        # Each line: a commit, then its parents.
+        $parents = @{}
+        foreach ($line in (Invoke-Git $Repo @('rev-list', '--parents', '--branches', '--not', '--remotes', $baseRef))) {
+            $h = $line -split ' '
+            $parents[$h[0]] = $h
+        }
+        foreach ($b in $branches) {
+            $tip = $tips[$b.name]
+            if ($b.ahead -eq 0 -or -not $parents.ContainsKey($tip)) { continue }
+            $seen = New-Object 'System.Collections.Generic.HashSet[string]'
+            $stack = New-Object 'System.Collections.Generic.Stack[string]'
+            $stack.Push($tip)
+            while ($stack.Count) {
+                $h = $parents[$stack.Pop()]
+                if (-not $seen.Add($h[0])) { continue }
+                for ($i = 1; $i -lt $h.Count; $i++) { if ($parents.ContainsKey($h[$i])) { $stack.Push($h[$i]) } }
+            }
+            $b.unique = $seen.Count
+        }
+    }
+}
+
 # Collect the PRs, then decide each row's status.
 Write-Step $worktrees.Count $stepTotal 'waiting for PR status'
 $prErrors = 0
@@ -439,6 +519,39 @@ foreach ($row in $rows) {
 if ($pool) { $pool.Close() }
 if ($prErrors -gt 0) { $prIssue = [pscustomobject]@{ kind = 'partial'; detail = "PR query failed for $prErrors branch(es)" } }
 
+# The work item each branch names, on Azure DevOps: its link comes from the name, the rest from one call.
+# A token without Work Items (Read) leaves title, state and type empty; an id with no item drops it.
+if ($provider.kind -eq 'ado') {
+    $wiIds = @()
+    foreach ($row in $rows) {
+        $id = if ($row.main -or -not $row.branch) { 0 } else { Get-WorkItemId $row.branch }
+        if (-not $id) { continue }
+        $row.workItem = [pscustomobject]@{ id = $id; url = "$($provider.home)/_workitems/edit/$id"; title = ''; state = ''; type = '' }
+        $wiIds += $id
+    }
+    $wiIds = @($wiIds | Select-Object -Unique | Select-Object -First 200)
+    if ($lookup -and $wiIds.Count) {
+        $found = $null
+        try {
+            $r = Invoke-RestMethod -Uri "$($provider.api -replace '/git/repositories/[^/]+$', '')/wit/workitems?ids=$($wiIds -join ',')&fields=System.Title,System.State,System.WorkItemType&errorPolicy=omit&api-version=7.1" -Headers @{ Authorization = $auth } -TimeoutSec 20
+            # A refused token can answer with a sign-in page: no value array, nothing known.
+            if ($r.value -is [array]) {
+                $found = @{}
+                foreach ($w in $r.value) { if ($w) { $found[[int]$w.id] = $w.fields } }
+            }
+        } catch { }
+        if ($null -ne $found) {
+            foreach ($row in $rows) {
+                $wi = $row.workItem
+                if (-not $wi -or $wiIds -notcontains $wi.id) { continue }
+                $f = $found[$wi.id]
+                if (-not $f) { $row.workItem = $null; continue }
+                $wi.title = [string]$f.'System.Title'; $wi.state = [string]$f.'System.State'; $wi.type = [string]$f.'System.WorkItemType'
+            }
+        }
+    }
+}
+
 try {
     $keep = @{}
     foreach ($k in $usedKeys.Keys) { $keep[$k] = $statCache[$k] }
@@ -471,5 +584,6 @@ $doc = [pscustomobject]@{
     warnings    = [string[]]$warnings.ToArray()
     worktrees   = [object[]]$rows.ToArray()
 }
+if (-not $Only) { $doc | Add-Member -NotePropertyName branches -NotePropertyValue ([object[]]$branches) }
 Write-Step $stepTotal $stepTotal 'done'
 ConvertTo-Json -InputObject $doc -Depth 6 -Compress

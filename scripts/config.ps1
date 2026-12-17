@@ -65,6 +65,14 @@ function Resolve-DirPattern([string]$Root, [string]$Pattern) {
     return [string[]]@($current | Where-Object { $_ })
 }
 
+# The work item id a branch name holds ("feature/12345-x", "users/al/AB#4567_y"), else 0. Release
+# branches hold version numbers instead.
+function Get-WorkItemId([string]$Branch) {
+    if (($Branch -split '/')[0] -in 'release', 'releases') { return 0 }
+    if ($Branch -match '(?:^|/)(?:AB#)?(\d{3,7})(?=$|[-_./])') { return [int]$Matches[1] }
+    return 0
+}
+
 # Where PR status comes from, read off the origin URL: Azure DevOps, GitHub, or nothing.
 function Get-PrProvider([string]$Url, $Config) {
     $u = ([string]$Url).Trim()

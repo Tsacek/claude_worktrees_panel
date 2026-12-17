@@ -23,16 +23,19 @@ import {
 } from './art'
 
 import type {
+  WtBranch,
   WtBranchAction,
   WtCheck,
   WtClean,
   WtCleanItem,
   WtFilter,
   WtGroup,
+  WtPr,
   WtPrefs,
   WtPrIssue,
   WtProgress,
   WtProvider,
+  WtRemoved,
   WtRow,
   WtSession,
   WtSizes,
@@ -54,6 +57,10 @@ const ACTIVE_MS = 15 * 60 * 1000
 const SIZE_TTL_MS = 60 * 60 * 1000
 // A branch this far behind the base gets a rebase hint.
 const REBASE_HINT = 100
+// A worktree without an open PR and with nothing done in it for this long is marked stale.
+const STALE_MS = 30 * 24 * 60 * 60 * 1000
+// Removed worktrees kept for Restore, newest first.
+const REMOVED_MAX = 10
 
 // Change a shape tag when its type changes: values stored by an earlier version are then dropped.
 const snapshotAtom = atom({ plugin: 'worktrees-panel', key: 'snapshot' } as const, null, { shape: 'snapshot-1' })
@@ -80,6 +87,9 @@ const busyAtom = atom({ plugin: 'worktrees-panel', key: 'busy' } as const, '')
 const errorAtom = atom({ plugin: 'worktrees-panel', key: 'error' } as const, '')
 const noticeAtom = atom({ plugin: 'worktrees-panel', key: 'notice' } as const, '')
 const versionAtom = atom({ plugin: 'worktrees-panel', key: 'version' } as const, { current: '', latest: '' }, { shape: 'version-1' })
+const removedAtom = atom({ plugin: 'worktrees-panel', key: 'removed' } as const, [], { shape: 'removed-1' })
+const foundAtom = atom({ plugin: 'worktrees-panel', key: 'found' } as const, null, { shape: 'found-1' })
+const findingAtom = atom({ plugin: 'worktrees-panel', key: 'finding' } as const, false)
 
 type Dollar = EngineInterface
 
@@ -90,7 +100,7 @@ const GROUPS: { id: WtGroup; title: string; icon: string; color: Color; hex: str
     icon: '⚑',
     color: 'warning',
     hex: '#FF9F0A',
-    tip: 'Uncommitted changes, unpushed commits, behind the remote, commits after a merge, or a session waiting',
+    tip: 'Uncommitted changes, unpushed commits, behind the remote, commits after a merge, a PR with conflicts, failing checks or changes asked for, or a session waiting',
   },
   { id: 'review', title: 'In Review', icon: '⇄', color: 'merged', hex: '#5E5CE6', tip: 'An open or draft PR' },
   { id: 'pushed', title: 'Pushed, No PR', icon: '↑', color: 'inactive', hex: '#8E8E93', tip: 'On the remote without a PR' },
@@ -268,8 +278,11 @@ function statusOf(row: WtRow): string {
       return `Merged${pr}`
     case 'merged+':
       return `Merged${pr}, new commits`
-    case 'pr':
-      return `${row.pr?.draft ? 'Draft PR' : 'PR'}${pr}`
+    case 'pr': {
+      // What it waits for leads, as "Merged #57" does: the status column is narrow.
+      const word = prTrouble(row.pr) || (row.pr?.review === 'approved' ? 'Approved' : '')
+      return word ? `${word}${pr}` : `${row.pr?.draft ? 'Draft PR' : 'PR'}${pr}`
+    }
     case 'pushed':
       return 'Pushed'
     case 'ahead':
@@ -288,6 +301,27 @@ function statusOf(row: WtRow): string {
   }
 }
 
+// What an open PR waits on its author for, in words; '' when it waits on nobody or on its reviewers.
+function prTrouble(pr: WtPr | null): string {
+  if (!pr || pr.status !== 'active') return ''
+  if (pr.conflicts) return 'Conflicts'
+  if (pr.checks === 'failing') return 'Checks failing'
+  if (pr.review === 'changes') return 'Changes requested'
+  return ''
+}
+
+// The PR's reviews, checks and mergeability in one line for the details; '' when the host said nothing.
+function prFacts(pr: WtPr): string {
+  if (pr.status !== 'active') return ''
+  const review = { approved: 'approved', changes: 'changes requested', waiting: 'waiting for reviewers', '': '' }[pr.review ?? '']
+  const parts = [
+    review ? `Reviews: ${review}` : '',
+    pr.checks ? `Checks: ${pr.checks}` : '',
+    pr.conflicts ? 'Conflicts with its target' : '',
+  ]
+  return parts.filter(Boolean).join('  ·  ')
+}
+
 function waitingSession(row: WtRow): boolean {
   return row.sessions.some(s => s.waiting && !s.archived)
 }
@@ -302,6 +336,7 @@ function groupOf(row: WtRow): WtGroup {
     row.status === 'local' ||
     row.status === 'merged+' ||
     (row.status === 'pr' && row.unpushed > 0) ||
+    (row.status === 'pr' && !!prTrouble(row.pr)) ||
     waitingSession(row)
   if (needs) return 'needs'
   if (row.status === 'pr') return 'review'
@@ -313,12 +348,21 @@ function groupOf(row: WtRow): WtGroup {
 }
 
 function inFilter(g: WtGroup, f: WtFilter): boolean {
-  return f === 'all' || f === g
+  return f === 'all' || f === 'stale' || f === g
+}
+
+// Nothing done in it for a month and no open PR: forgotten, most likely. Worktrees ready to remove say so
+// already, and the main checkout is never stale.
+function isStale(row: WtRow, now: number): boolean {
+  if (row.main || row.status === 'missing' || row.pr?.status === 'active' || groupOf(row) === 'done') return false
+  const t = activity(row)
+  return t > 0 && now - t > STALE_MS
 }
 
 function matches(row: WtRow, q: string): boolean {
   if (!q) return true
-  const hay = [row.branch, row.name, row.pr ? `#${row.pr.id} ${row.pr.title}` : '', ...row.sessions.map(s => s.title)]
+  const wi = row.workItem ? `${row.workItem.id} ${row.workItem.title}` : ''
+  const hay = [row.branch, row.name, row.pr ? `#${row.pr.id} ${row.pr.title}` : '', wi, ...row.sessions.map(s => s.title)]
     .join('\n')
     .toLowerCase()
   return q
@@ -410,8 +454,9 @@ function notRemovable(row: WtRow, cwd: string, now: number): string {
   return ''
 }
 
-// What a press of a row's next step does: open the host's new-PR page, or a session to take the step in.
-type StepAction = 'pr' | 'session'
+// What a press of a row's next step does: open the host's new-PR page, take the step here (open the commit
+// box, push, fast-forward), or open a session to take it in, started for it when there is none.
+type StepAction = 'pr' | 'session' | 'commit' | 'push' | 'pull'
 
 // The one thing a person has to do next with a worktree, if any: the sentence, the button's words, and
 // what pressing it does. Worktrees ready to remove have none: their pick box is the step.
@@ -419,14 +464,27 @@ function nextStep(row: WtRow): { text: string; label: string; does: StepAction }
   if (row.main || row.status === 'missing') return null
   if (row.dirtyFiles > 0) {
     const files = plural(row.dirtyFiles, 'file')
-    return { text: `commit ${files}`, label: `Commit ${plural(row.dirtyFiles, 'File')}`, does: 'session' }
+    return { text: `commit ${files}`, label: `Commit ${plural(row.dirtyFiles, 'File')}`, does: 'commit' }
   }
-  if (row.behindRemote > 0) return { text: `pull ${row.behindRemote}`, label: `Pull ${fmtCount(row.behindRemote)}`, does: 'session' }
+  // Behind with commits of its own: the two have to be merged or rebased, which takes a person.
+  if (row.behindRemote > 0) {
+    const label = `Pull ${fmtCount(row.behindRemote)}`
+    if (row.unpushed > 0) return { text: `pull ${row.behindRemote}: both sides have commits, merge or rebase`, label, does: 'session' }
+    return { text: `pull ${row.behindRemote}`, label, does: 'pull' }
+  }
   if (row.status === 'merged+') return { text: 'new commits after merge: new PR', label: 'New PR', does: 'session' }
   if (row.unpushed > 0 && row.status !== 'merged') {
-    return { text: `push ${row.unpushed}`, label: `Push ${fmtCount(row.unpushed)}`, does: 'session' }
+    return { text: `push ${row.unpushed}`, label: `Push ${fmtCount(row.unpushed)}`, does: row.branch ? 'push' : 'session' }
   }
   if (waitingSession(row)) return { text: 'session waiting for you', label: 'Reply', does: 'session' }
+  const trouble = row.status === 'pr' ? prTrouble(row.pr) : ''
+  if (trouble === 'Conflicts') {
+    return { text: `PR #${row.pr!.id} conflicts with ${row.pr!.target || 'its target'}: merge or rebase`, label: 'Resolve Conflicts', does: 'session' }
+  }
+  if (trouble === 'Checks failing') return { text: `the checks of PR #${row.pr!.id} fail: fix them`, label: 'Fix Checks', does: 'session' }
+  if (trouble === 'Changes requested') {
+    return { text: `reviewers asked for changes on PR #${row.pr!.id}`, label: 'Address Review', does: 'session' }
+  }
   if (row.status === 'pushed') return { text: 'no PR yet: create one', label: 'Create PR', does: 'pr' }
   if (row.status === 'pr' && row.behindBase >= REBASE_HINT) {
     return { text: `rebase: ${row.behindBase} behind`, label: 'Rebase', does: 'session' }
@@ -554,6 +612,8 @@ async function loadShared($: Dollar): Promise<void> {
   }
   const sizes = (await $.store.get(storeKey('sizes', repo.root))) as WtSizes | undefined
   if (sizes && typeof sizes === 'object') await update($, sizesAtom, cur => ({ ...cur, ...sizes }))
+  const removed = (await $.store.get(storeKey('removed', repo.root))) as WtRemoved[] | undefined
+  if (Array.isArray(removed)) await update($, removedAtom, () => removed.slice(0, REMOVED_MAX))
 }
 
 // The busy text of a scan the 10-minute timer started: the list stays as it is, neither dimmed nor
@@ -597,7 +657,11 @@ async function refresh($: Dollar, fetch: boolean, remeasure = false, quiet = fal
       return
     }
     const snap = normalize(JSON.parse(out) as WtSnapshot)
+    const before = await read($, snapshotAtom)
     await update($, snapshotAtom, () => snap)
+    // What changed since the last scan, said once by the session that scanned.
+    const news = before && before.repo === snap.repo ? changesBetween(before, snap) : []
+    if (news.length) $.ui.toast(news.length > 3 ? `${news.slice(0, 3).join('\n')}\nand ${news.length - 3} more` : news.join('\n'))
     await update($, errorAtom, () => '')
     await $.store.set(storeKey('snapshot', repo.root), snap)
     // Drop picks of worktrees that are gone or no longer removable.
@@ -618,8 +682,8 @@ async function refresh($: Dollar, fetch: boolean, remeasure = false, quiet = fal
 
 // A row's own actions (commit, push, reading it again) say what they do as "<Verb> <name>...": that is
 // taken neither for a scan nor for a removal, and the row and its details show it.
-// Installing an update is no removal either.
-const ROW_BUSY = /^(Committing|Discarding|Pushing|Re-reading|Installing) /
+// Installing an update, making a worktree and deleting branches are no removal either.
+const ROW_BUSY = /^(Committing|Discarding|Pushing|Pulling|Re-reading|Installing|Writing|Starting|Creating|Restoring|Deleting \d+ branch)/
 
 // Runs git in a worktree: '' when it succeeded, else what it said.
 async function git($: Dollar, path: string, args: string[], timeoutMs = 2 * 60 * 1000): Promise<string> {
@@ -629,6 +693,17 @@ async function git($: Dollar, path: string, args: string[], timeoutMs = 2 * 60 *
     return r.exitCode === 0 ? '' : (r.stderr || r.stdout || `exit code ${r.exitCode}`).trim().slice(0, 600)
   } catch (err) {
     return err instanceof Error ? err.message : String(err)
+  }
+}
+
+// Runs git in a worktree for its output: what it printed, or the error it gave.
+async function gitOut($: Dollar, path: string, args: string[]): Promise<{ out: string; error: string }> {
+  try {
+    const r = await $.process.run(['git', '-C', path, ...args], { timeoutMs: 60 * 1000, env: { GIT_TERMINAL_PROMPT: '0' } })
+    if (r.exitCode !== 0) return { out: '', error: (r.stderr || `exit code ${r.exitCode}`).trim().slice(0, 600) }
+    return { out: r.stdout, error: '' }
+  } catch (err) {
+    return { out: '', error: err instanceof Error ? err.message : String(err) }
   }
 }
 
@@ -655,7 +730,14 @@ async function readOne($: Dollar, path: string): Promise<void> {
   const key = normPath(path)
   await patchSnapshot($, s => ({
     ...s,
-    worktrees: row ? s.worktrees.map(r => (normPath(r.path) === key ? row : r)) : s.worktrees.filter(r => normPath(r.path) !== key),
+    // A worktree made since the scan joins the list.
+    worktrees: !row
+      ? s.worktrees.filter(r => normPath(r.path) !== key)
+      : s.worktrees.some(r => normPath(r.path) === key)
+        ? s.worktrees.map(r => (normPath(r.path) === key ? row : r))
+        : [...s.worktrees, row],
+    // A branch a worktree now has checked out leaves the branches without one.
+    ...(s.branches && row?.branch ? { branches: s.branches.filter(b => b.name !== row.branch) } : {}),
   }))
   if (row && notRemovable(row, await $.session.cwd(), Date.now())) await update($, selectedAtom, sel => sel.filter(p => p !== row.path))
 }
@@ -704,8 +786,8 @@ async function commitTicked($: Dollar, row: WtRow, message: string, unticked: st
       git($, row.path, ['--literal-pathspecs', 'commit', '-m', text, '--only', '--', ...picked.flatMap(pathsOf)]),
     `Committed ${plural(picked.length, 'file')} in ${name}`,
   )
-  // What is left starts ticked again for the next commit.
-  if (ok) await update($, viewAtom, v => ({ ...v, unticked: { ...(v.unticked ?? {}), [row.path]: [] } }))
+  // What is left starts ticked again for the next commit, under an empty message box.
+  if (ok) await update($, viewAtom, v => ({ ...v, unticked: { ...(v.unticked ?? {}), [row.path]: [] }, drafts: { ...(v.drafts ?? {}), [row.path]: '' } }))
 }
 
 // What discarding these changes does, for the question before it.
@@ -792,6 +874,17 @@ function pushBranch($: Dollar, row: WtRow): Promise<boolean> {
     row.path,
     () => git($, row.path, ['push', '-u', 'origin', row.branch], 5 * 60 * 1000),
     `Pushed ${row.branch}`,
+  )
+}
+
+// Fast-forwards the branch to its namesake on origin as the last fetch left it; git refuses anything more.
+function pullBranch($: Dollar, row: WtRow): Promise<boolean> {
+  return rowAction(
+    $,
+    `Pulling ${row.branch}...`,
+    row.path,
+    () => git($, row.path, ['merge', '--ff-only', `origin/${row.branch}`]),
+    `Pulled ${row.branch}`,
   )
 }
 
@@ -1013,6 +1106,18 @@ async function confirmRemoval($: Dollar): Promise<void> {
       (branches ? `, deleted ${plural(branches, 'branch', 'branches')}` : '') +
       (archived ? `, archived ${plural(archived, 'session')}` : '') +
       '.'
+    // What is gone is kept a while for Restore: the commit it was at, and whether its branch went too.
+    const snapNow = await read($, snapshotAtom)
+    const at = Date.now()
+    const gonePaths: WtRemoved[] = results
+      .filter(r => r.removed)
+      .map(r => {
+        const item = go.find(i => normPath(i.path) === normPath(r.path))
+        const row = snapNow?.worktrees.find(w => normPath(w.path) === normPath(r.path))
+        return { path: r.path, branch: item?.branch ?? '', head: row?.head ?? '', at, branchDeleted: !!r.branchDeleted }
+      })
+      .filter(r => r.head)
+    if (gonePaths.length) await rememberRemoved($, list => [...gonePaths, ...list])
     // What is gone leaves the list now; a new scan would take seconds to say the same.
     await patchSnapshot($, s => ({
       ...s,
@@ -1127,6 +1232,394 @@ async function runClean($: Dollar): Promise<void> {
   await measureSizes($, 'all', c.items.map(i => i.path))
 }
 
+// What changed between two scans that a person would want to hear of: a PR merged, approved, asked to
+// change, failing or conflicting, and a session that waits. Rows matched by path.
+function changesBetween(before: WtSnapshot, after: WtSnapshot): string[] {
+  const old = new Map(before.worktrees.map(r => [normPath(r.path), r]))
+  const news: string[] = []
+  for (const row of after.worktrees) {
+    const was = old.get(normPath(row.path))
+    if (!was || row.main) continue
+    const name = row.branch || row.name
+    const pr = row.pr
+    const wasPr = was.pr
+    if (pr && wasPr && pr.id === wasPr.id) {
+      const tag = `PR #${pr.id}`
+      if (pr.status === 'completed' && wasPr.status === 'active') news.push(`${tag} merged: ${name} can be removed`)
+      else if (pr.status === 'active') {
+        if (pr.conflicts && !wasPr.conflicts) news.push(`${tag} (${name}) has conflicts`)
+        if (pr.checks === 'failing' && wasPr.checks !== 'failing') news.push(`${tag} (${name}): checks failing`)
+        if (pr.review === 'changes' && wasPr.review !== 'changes') news.push(`${tag} (${name}): changes requested`)
+        if (pr.review === 'approved' && wasPr.review !== 'approved') news.push(`${tag} (${name}) approved`)
+      }
+    }
+    if (waitingSession(row) && !waitingSession(was)) news.push(`A session in ${name} is waiting for you`)
+  }
+  return news
+}
+
+// Keeps the list of removed worktrees for Restore, in this session and for the others.
+async function rememberRemoved($: Dollar, change: (list: WtRemoved[]) => WtRemoved[]): Promise<void> {
+  const repo = await $.session.repo()
+  const list = await update($, removedAtom, l => change(l).slice(0, REMOVED_MAX))
+  if (repo) await $.store.set(storeKey('removed', repo.root), list)
+}
+
+// What a new session is told about the worktree it starts in: it was started from a button, not a talk.
+function sessionBackground(row: { path: string; branch: string }, repo: string): string {
+  return (
+    `Started from the Worktrees panel for the git worktree at ${row.path}` +
+    (row.branch ? ` (branch ${row.branch})` : ' (detached HEAD)') +
+    ` of the repository ${repo}. The person pressed a button there; there is no earlier conversation.`
+  )
+}
+
+// The task a session started for a row's step gets: the step, and to ask before what can't be undone.
+function stepPrompt(row: WtRow, text: string): string {
+  const pr = row.pr?.status === 'active' ? ` Its PR is #${row.pr.id} (${row.pr.url}).` : ''
+  return `In this worktree (${row.branch || 'detached HEAD'}): ${text}.${pr} Look at the state first, and ask me before anything that can't be undone, such as a push.`
+}
+
+// Starts a Claude session in a folder through the app; says how to do it by hand when the app refuses.
+async function startSession($: Dollar, row: { path: string; branch: string; name: string }, prompt: string): Promise<boolean> {
+  const repo = await $.session.repo()
+  const name = row.branch || row.name
+  try {
+    const r = (await $.tool.call({
+      tool: 'mcp__ccd_session__start_session',
+      initiation: 'user_asked',
+      title: clip(name, 58),
+      prompt,
+      background: sessionBackground(row, repo?.root ?? ''),
+      context: 'fresh',
+      cwd: row.path,
+      use_worktree: false,
+    } as never)) as { deny?: string; isError?: boolean; text?: string }
+    if (r.deny || r.isError) throw new Error(r.deny || r.text || 'refused')
+    $.ui.toast(`Started a session in ${name}`)
+    return true
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err)
+    await update($, errorAtom, () => `Could not start a session in ${name}: ${why.slice(0, 300)}. Start one in ${row.path} from the app.`)
+    return false
+  }
+}
+
+// Where a new worktree goes: beside the others when they share a folder, else in "<repo>-worktrees" next to
+// the repository. Its folder is the branch name made safe for a path.
+function worktreeFolder(snap: WtSnapshot | null, root: string, branch: string): string {
+  const parent = (p: string) => p.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]+$/, '')
+  const counts = new Map<string, number>()
+  for (const r of snap?.worktrees ?? []) if (!r.main) counts.set(parent(r.path), (counts.get(parent(r.path)) ?? 0) + 1)
+  const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
+  const base = best ?? `${parent(root)}\\${root.replace(/[\\/]+$/, '').split(/[\\/]/).pop()}-worktrees`
+  const slug = branch.replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'worktree'
+  const taken = new Set((snap?.worktrees ?? []).map(r => normPath(r.path)))
+  let folder = `${base}\\${slug}`
+  for (let i = 2; taken.has(normPath(folder)); i++) folder = `${base}\\${slug}-${i}`
+  return folder
+}
+
+// Makes a worktree for a branch: the local branch if there is one, else origin's of that name, else a new
+// branch from the base. A session is started in it on request.
+async function createWorktree($: Dollar, typed: string, withSession: boolean): Promise<boolean> {
+  const branch = typed.trim()
+  if (!branch) {
+    $.ui.toast('Type a branch name first.')
+    return false
+  }
+  const repo = await $.session.repo()
+  if (!repo) return false
+  const snap = await read($, snapshotAtom)
+  const taken = snap?.worktrees.find(r => r.branch === branch)
+  if (taken) {
+    $.ui.toast(`${branch} is checked out already, in ${taken.path}`)
+    return false
+  }
+  if (await isBusy($)) return false
+  const bad = await git($, repo.root, ['check-ref-format', '--branch', branch])
+  if (bad) {
+    $.ui.toast(`"${branch}" can't be a branch name.`)
+    return false
+  }
+  let folder = worktreeFolder(snap, repo.root, branch)
+  // A folder left on disk would make git refuse: the next free name instead.
+  for (let i = 2; await $.fs.stat(folder).then(() => true, () => false); i++) folder = `${worktreeFolder(snap, repo.root, branch)}-${i}`
+  await update($, busyAtom, () => `Creating ${branch}...`)
+  let failed = ''
+  try {
+    const local = !(await git($, repo.root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]))
+    const remote = !local && !(await git($, repo.root, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]))
+    const args = local
+      ? ['worktree', 'add', folder, branch]
+      : remote
+        ? ['worktree', 'add', '--track', '-b', branch, folder, `origin/${branch}`]
+        : ['worktree', 'add', '-b', branch, folder, snap?.base || 'HEAD']
+    failed = await git($, repo.root, args, 10 * 60 * 1000)
+    await update($, errorAtom, () => (failed ? `Creating ${branch} failed: ${failed}` : ''))
+    if (!failed) {
+      const how = local ? 'its local branch' : remote ? `origin/${branch}` : `a new branch from ${snap?.base || 'HEAD'}`
+      $.ui.toast(`Created ${branch} in ${folder}, from ${how}`)
+      await readOne($, folder)
+    }
+  } finally {
+    await update($, busyAtom, () => '')
+  }
+  if (failed) return false
+  await update($, viewAtom, v => ({ ...v, creating: false }))
+  if (withSession) {
+    await startSession(
+      $,
+      { path: folder, branch, name: branch },
+      `This worktree was just made for the branch ${branch}. Look around briefly (git status, the last commits), sum up in two lines where it stands, then wait for what I ask.`,
+    )
+  }
+  return true
+}
+
+// Asks a small model for a commit message for the ticked changes and puts it in the message box. The diff
+// goes to the model, as it would in a session.
+async function suggestMessage($: Dollar, row: WtRow, picked: string[]): Promise<void> {
+  if (picked.length === 0) {
+    $.ui.toast('Tick a file first.')
+    return
+  }
+  if (await isBusy($)) return
+  const name = row.branch || row.name
+  await update($, busyAtom, () => `Writing a message for ${name}...`)
+  try {
+    const known = picked.filter(e => !e.startsWith('??')).flatMap(pathsOf)
+    const fresh = picked.filter(e => e.startsWith('??')).flatMap(pathsOf)
+    const diff = known.length ? await gitOut($, row.path, ['--literal-pathspecs', 'diff', 'HEAD', '--no-color', '--no-ext-diff', '--', ...known]) : { out: '', error: '' }
+    if (diff.error) throw new Error(diff.error)
+    const recent = await gitOut($, row.path, ['log', '-8', '--format=%s'])
+    // shortcut: a diff past 20k characters is cut, so a large change gets a message from its start.
+    const prompt = [
+      recent.out.trim() ? `Recent commit subjects in this repository, for their style:\n${recent.out.trim()}` : '',
+      fresh.length ? `New files: ${fresh.join(', ')}` : '',
+      diff.out ? `The diff:\n${diff.out.slice(0, 20000)}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+    const r = await $.model.complete({
+      model: 'haiku',
+      system:
+        'You write git commit messages. Answer with the message alone: a subject line under 72 characters in the imperative mood, matching the style of the recent subjects; add a blank line and a short body only when the subject cannot say why.',
+      prompt,
+      maxTokens: 300,
+      timeoutMs: 60 * 1000,
+    })
+    if (!r.isAnswered) throw new Error(String(r.reason))
+    const text = r.text.trim().replace(/^```\w*\n?/, '').replace(/\n?```$/, '').trim()
+    if (!text) throw new Error('the model gave no message')
+    await update($, viewAtom, v => ({ ...v, drafts: { ...(v.drafts ?? {}), [row.path]: text } }))
+    await update($, errorAtom, () => '')
+  } catch (err) {
+    await update($, errorAtom, () => `Writing a message failed: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}`)
+  } finally {
+    await update($, busyAtom, () => '')
+  }
+}
+
+// Opens a changed file in VS Code: a modified one as a diff against the last commit, any other as it is.
+async function openChange($: Dollar, row: WtRow, entry: string): Promise<void> {
+  const kind = changeOf(entry.slice(0, 2))
+  const file = pathsOf(entry).pop()!
+  const argv =
+    kind === 'modified' || kind === 'type changed'
+      ? psArgs(`${$.plugin.root}/scripts/open-diff.ps1`, ['-Dir', row.path, '-File', file])
+      : ['cmd.exe', '/c', 'code', '-g', `${row.path}\\${file.replace(/\//g, '\\')}`]
+  try {
+    const r = await $.process.run(argv, { timeoutMs: 30 * 1000 })
+    if (r.exitCode !== 0) $.ui.toast(`Could not open ${file}: ${(r.stderr || r.stdout || `exit code ${r.exitCode}`).trim().slice(0, 200)}`)
+  } catch (err) {
+    $.ui.toast(`Could not open ${file}: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+// Deletes local branches no worktree has checked out; -D, since git sees a squash-merged branch as unmerged.
+async function deleteBranches($: Dollar, names: string[]): Promise<void> {
+  const repo = await $.session.repo()
+  if (!repo || names.length === 0 || (await isBusy($))) return
+  await update($, busyAtom, () => `Deleting ${plural(names.length, 'branch', 'branches')}...`)
+  const gone: string[] = []
+  const lines: string[] = []
+  try {
+    for (const name of names) {
+      const failed = await git($, repo.root, ['branch', '-D', name])
+      if (failed) lines.push(`${name}: ${failed.split('\n')[0]}`)
+      else gone.push(name)
+    }
+    await patchSnapshot($, s => ({ ...s, branches: (s.branches ?? []).filter(b => !gone.includes(b.name)) }))
+    await update($, viewAtom, v => ({ ...v, branchPicks: [], branchAsk: false }))
+    await update($, errorAtom, () => (lines.length ? `Some branches stayed: ${lines.join('; ')}` : ''))
+    if (gone.length) $.ui.toast(`Deleted ${plural(gone.length, 'branch', 'branches')}`)
+  } finally {
+    await update($, busyAtom, () => '')
+  }
+}
+
+// Makes a removed worktree again where it was: on its branch while that exists, else at the commit it was
+// at, with its branch made again there when it had one.
+async function restoreWorktree($: Dollar, r: WtRemoved): Promise<void> {
+  const repo = await $.session.repo()
+  if (!repo || (await isBusy($))) return
+  const name = r.branch || r.path.split(/[\\/]/).pop() || r.path
+  if (await $.fs.stat(r.path).then(() => true, () => false)) {
+    $.ui.toast(`${r.path} exists: move it away first.`)
+    return
+  }
+  await update($, busyAtom, () => `Restoring ${name}...`)
+  let failed = ''
+  try {
+    const hasBranch = !!r.branch && !(await git($, repo.root, ['rev-parse', '--verify', '--quiet', `refs/heads/${r.branch}`]))
+    const hasCommit = !(await git($, repo.root, ['cat-file', '-e', `${r.head}^{commit}`]))
+    if (!hasBranch && !hasCommit) failed = `its commit ${r.head.slice(0, 8)} is gone from the repository`
+    else {
+      const args = hasBranch
+        ? ['worktree', 'add', r.path, r.branch]
+        : r.branch
+          ? ['worktree', 'add', '-b', r.branch, r.path, r.head]
+          : ['worktree', 'add', '--detach', r.path, r.head]
+      failed = await git($, repo.root, args, 10 * 60 * 1000)
+    }
+    await update($, errorAtom, () => (failed ? `Restoring ${name} failed: ${failed}` : ''))
+    if (!failed) {
+      await rememberRemoved($, list => list.filter(x => normPath(x.path) !== normPath(r.path)))
+      $.ui.toast(`Restored ${name} in ${r.path}`)
+      await readOne($, r.path)
+    }
+  } finally {
+    await update($, busyAtom, () => '')
+  }
+}
+
+// Looks for git-ignored folders that a build makes (bin, obj, node_modules and the like) in the worktree that
+// takes the most room, for a repository whose config names none.
+async function findBuild($: Dollar): Promise<void> {
+  const snap = await read($, snapshotAtom)
+  const repo = await $.session.repo()
+  if (!snap || !repo || (await read($, findingAtom))) return
+  const sizes = await read($, sizesAtom)
+  const linked = snap.worktrees.filter(r => !r.main && r.status !== 'missing').sort((a, b) => sizeOf(sizes, b.path) - sizeOf(sizes, a.path))
+  const path = linked[0]?.path ?? repo.root
+  await update($, findingAtom, () => true)
+  try {
+    const res = await runReporting($, psArgs(`${$.plugin.root}/scripts/find-build.ps1`, ['-Path', path]), { cwd: path, timeoutMs: 5 * 60 * 1000 }, async () => undefined)
+    const out = res.stdout.trim()
+    if (res.code !== 0 || !out.startsWith('[')) throw new Error(scriptError(res, 5))
+    const items = asArray(JSON.parse(out) as { path: string; bytes: number }[] | { path: string; bytes: number })
+    await update($, foundAtom, () => ({ path, items: items.map(i => ({ path: String(i.path), bytes: Number(i.bytes) || 0 })), at: Date.now() }))
+  } catch (err) {
+    await update($, errorAtom, () => `Finding build output failed: ${err instanceof Error ? err.message : String(err)}`)
+  } finally {
+    await update($, findingAtom, () => false)
+  }
+}
+
+// The worktree config with the found folders added: bin folders as binaries, the rest as build output.
+function configWithFound(current: Record<string, unknown>, found: string[]): Record<string, unknown> {
+  const isBin = (p: string) => /(^|\/)bin$/i.test(p)
+  const keep = (key: string) => (Array.isArray(current[key]) ? (current[key] as unknown[]).map(String) : [])
+  const merge = (key: string, add: string[]) => [...new Set([...keep(key), ...add])]
+  const next: Record<string, unknown> = { ...current, buildDirs: merge('buildDirs', found.filter(p => !isBin(p))) }
+  const bins = found.filter(isBin)
+  if (bins.length || keep('binaryDirs').length) next.binaryDirs = merge('binaryDirs', bins)
+  return next
+}
+
+// Writes the found folders into .claude/worktrees-panel.json of the checkout this session runs in, keeping
+// what is there, then scans so the build output line appears.
+async function saveFound($: Dollar): Promise<void> {
+  const found = await read($, foundAtom)
+  const snap = await read($, snapshotAtom)
+  const repo = await $.session.repo()
+  if (!found || !repo || found.items.length === 0) return
+  const checkout = worktreeOf(snap?.worktrees ?? [], await $.session.root()) || repo.root
+  const file = `${checkout}\\.claude\\worktrees-panel.json`
+  let current: Record<string, unknown> = {}
+  try {
+    current = JSON.parse(await $.fs.read(file)) as Record<string, unknown>
+  } catch {
+    // None yet, or unreadable: a new one.
+  }
+  try {
+    await $.fs.write(file, `${JSON.stringify(configWithFound(current, found.items.map(i => i.path)), null, 2)}\n`)
+  } catch (err) {
+    await update($, errorAtom, () => `Could not write ${file}: ${err instanceof Error ? err.message : String(err)}`)
+    return
+  }
+  await update($, foundAtom, () => null)
+  $.ui.toast(`Saved ${file}. Commit it to share it with everyone in the repository.`)
+  await refresh($, false)
+  await measureSizes($, 'all')
+}
+
+// Opens the removal dialog for these worktrees, at the row it was asked on ('' for the group's heading).
+async function openRemoval($: Dollar, paths: string[], at: string): Promise<void> {
+  if (await isBusy($)) return
+  await update($, viewAtom, v => ({ ...v, at }))
+  await update($, selectedAtom, () => paths)
+  await openConfirm($, false)
+}
+
+// The worktrees Remove All takes: ready to remove and losing nothing.
+function removableReady(rows: WtRow[], cwd: string, now: number): WtRow[] {
+  return rows.filter(r => groupOf(r) === 'done' && !notRemovable(r, cwd, now))
+}
+
+// The pane's data for Claude, as text it reads and as data: every worktree with its group, state and step.
+function statusForTool(snap: WtSnapshot, sizes: WtSizes, filter: WtFilter, cwd: string, now: number) {
+  const rows = snap.worktrees.filter(r => (filter === 'stale' ? isStale(r, now) : inFilter(groupOf(r), filter)))
+  const data = rows.map(r => ({
+    branch: r.branch,
+    path: r.path,
+    group: GROUPS.find(g => g.id === groupOf(r))!.title,
+    status: statusOf(r),
+    stale: isStale(r, now),
+    nextStep: nextStep(r)?.text ?? '',
+    uncommittedFiles: r.dirtyFiles,
+    unpushedCommits: r.unpushed,
+    behindRemote: r.behindRemote,
+    behindBase: r.behindBase,
+    pr: r.pr ? { id: r.pr.id, title: r.pr.title, status: r.pr.status, url: r.pr.url, review: r.pr.review ?? '', checks: r.pr.checks ?? '', conflicts: !!r.pr.conflicts } : null,
+    workItem: r.workItem ?? null,
+    sessions: r.sessions.filter(s => !s.archived).map(s => ({ id: s.id, title: s.title, waiting: s.waiting })),
+    bytes: sizeOf(sizes, r.path),
+    removable: !notRemovable(r, cwd, now),
+    lastActivity: activity(r),
+  }))
+  const lines = [
+    `Worktrees of ${snap.repo} (base ${snap.base}), scanned ${agoText(snap.generatedAt, now)}${filter === 'all' ? '' : `, filter ${filter}`}:`,
+  ]
+  for (const g of GROUPS) {
+    const list = data.filter(d => d.group === g.title)
+    if (!list.length) continue
+    lines.push(`${g.title} (${list.length}):`)
+    for (const d of list) {
+      const facts = [
+        d.status,
+        d.stale ? 'stale' : '',
+        d.uncommittedFiles ? plural(d.uncommittedFiles, 'uncommitted file') : '',
+        d.unpushedCommits ? `${d.unpushedCommits} unpushed` : '',
+        d.behindRemote ? `${d.behindRemote} behind its remote branch` : '',
+        d.nextStep ? `next: ${d.nextStep}` : '',
+        d.sessions.length ? `${plural(d.sessions.length, 'session')}${d.sessions.some(s => s.waiting) ? ', one waiting' : ''}` : 'no session',
+        d.bytes ? fmtBytes(d.bytes) : '',
+        d.workItem ? `work item ${d.workItem.id}${d.workItem.state ? ` (${d.workItem.state})` : ''}` : '',
+      ].filter(Boolean)
+      lines.push(`- ${d.branch || '(detached)'}: ${facts.join('; ')}. ${d.path}`)
+    }
+  }
+  const branches = snap.branches ?? []
+  if (branches.length) {
+    const merged = branches.filter(b => b.merged || (b.gone && b.unique === 0)).length
+    lines.push(`Local branches without a worktree: ${branches.length}, ${merged} of them merged or with their remote branch gone.`)
+  }
+  lines.push('Removing worktrees, deleting branches and other changes are done in the Worktrees pane (/worktrees); this tool only reads.')
+  return { text: lines.join('\n'), data }
+}
+
 // Opens the full pane on one filter; the widget's counts call this.
 async function openFiltered($: Dollar, filter: WtFilter): Promise<void> {
   paneSeen = true
@@ -1144,7 +1637,30 @@ export const register: Register = on => {
     await $.command.register({
       name: 'worktrees',
       description: 'Show the git worktrees of this repository with their sessions, PR, push status and disk use',
+      argumentHint: 'needs | review | ready | stale | clean | new <branch> | refresh | fetch',
     })
+    // Claude reads the same data through a tool, in sessions in a git repository.
+    if (await $.session.repo()) {
+      await $.tool.register({
+        name: 'worktrees_status',
+        title: 'Worktrees status',
+        description:
+          'Lists the git worktrees of the repository this session is in, grouped as the Worktrees pane groups them (Needs You, In Review, Pushed No PR, Ready to Remove, Main Checkout), each with its branch, path, PR (reviews, checks, conflicts), uncommitted files, unpushed commits, sessions, disk use, the next step and whether it is stale, plus the local branches no worktree has checked out. Read-only: removal and other changes are made in the pane (/worktrees).',
+        whenToUse: 'The person asks about their worktrees, which branches or PRs need them, or what can be cleaned up.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            filter: {
+              type: 'string',
+              enum: ['all', 'needs', 'review', 'done', 'stale'],
+              description: 'Only one group: needs (Needs You), review (In Review), done (Ready to Remove), stale. Default all.',
+            },
+            refresh: { type: 'boolean', description: 'Scan again first instead of using the last scan (it takes a few seconds).' },
+          },
+        },
+        isReadOnly: true,
+      })
+    }
     // A reload mid-action would leave the flags set forever.
     await update($, busyAtom, () => '')
     await update($, sizingAtom, () => false)
@@ -1172,15 +1688,58 @@ export const register: Register = on => {
     return started
   })
 
-  on('command.run', { command: 'worktrees' }, async $ => {
+  // Written out: the engine reads a matcher's tool name from the source.
+  on('tool.run', { tool: 'mcp__worktrees-panel__worktrees_status' }, async ($, e) => {
+    const input = e as unknown as { filter?: string; refresh?: boolean }
+    const filter: WtFilter = (['all', 'needs', 'review', 'done', 'stale'] as const).find(f => f === input.filter) ?? 'all'
+    await loadShared($)
+    let snap = await read($, snapshotAtom)
+    if (input.refresh || !snap) {
+      await refresh($, false, false, true)
+      snap = await read($, snapshotAtom)
+    }
+    if (!snap) {
+      const why = (await read($, errorAtom)) || 'no scan yet'
+      return { result: { error: why }, content: [{ type: 'text' as const, text: `No worktree data: ${why}` }] }
+    }
+    const out = statusForTool(snap, await read($, sizesAtom), filter, await $.session.cwd(), Date.now())
+    return { result: { worktrees: out.data, branches: snap.branches ?? [] }, content: [{ type: 'text' as const, text: out.text }] }
+  })
+
+  on('command.run', { command: 'worktrees' }, async ($, e) => {
     paneSeen = true
+    const [word = '', ...rest] = e.args.trim().split(/\s+/)
+    const arg = word.toLowerCase()
+    const filters: Record<string, WtFilter> = { all: 'all', needs: 'needs', review: 'review', ready: 'done', done: 'done', stale: 'stale' }
+    const known = ['', 'clean', 'new', 'refresh', 'fetch', ...Object.keys(filters)]
+    if (!known.includes(arg)) {
+      return { text: `Unknown option "${word}". Use /worktrees with one of: needs, review, ready, stale, clean, new <branch>, refresh, fetch.` }
+    }
+    if (filters[arg]) await update($, viewAtom, v => ({ ...v, filter: filters[arg]!, search: '', collapsed: v.collapsed.filter(g => g !== filters[arg]) }))
+    if (arg === 'new' || arg === 'clean') await update($, viewAtom, v => ({ ...v, filter: arg === 'clean' ? 'done' : v.filter, creating: arg === 'new' && !rest.length }))
     await $.ui.open({ id: PANE, title: TITLE })
     void checkVersion($)
     await loadShared($)
-    const snap = await read($, snapshotAtom)
-    if (!snap || Date.now() - snap.generatedAt > 60 * 1000) void refresh($, false)
+    let snap = await read($, snapshotAtom)
+    const stale = !snap || Date.now() - snap.generatedAt > 60 * 1000
+    if (arg === 'refresh' || arg === 'fetch') void refresh($, arg === 'fetch', true)
+    // Clean judges the worktrees on a fresh scan; a removal cannot start while one runs anyway.
+    else if (stale && arg === 'clean') {
+      await refresh($, false)
+      snap = await read($, snapshotAtom)
+    } else if (stale) void refresh($, false)
     else void measureSizes($, 'stale')
-
+    if (arg === 'new' && rest.length) {
+      const view = await read($, viewAtom)
+      void createWorktree($, rest.join(' '), view.newSession ?? true)
+      return { text: `Creating a worktree for ${rest.join(' ')}.` }
+    }
+    if (arg === 'clean') {
+      const ready = snap ? removableReady(snap.worktrees, await $.session.cwd(), Date.now()) : []
+      if (ready.length === 0) return { text: 'Nothing is ready to remove.' }
+      await openRemoval($, ready.map(r => r.path), '')
+      return { text: `${plural(ready.length, 'worktree')} ready to remove: confirm in the pane.` }
+    }
     return { text: 'Worktrees pane opened.' }
   })
 
@@ -1318,7 +1877,7 @@ export const register: Register = on => {
         </Box>
       ) : null
 
-    const removableDone = (byGroup.get('done') ?? []).filter(r => !notRemovable(r, cwd, now))
+    const removableDone = removableReady(rows, cwd, now)
 
     const setPrefs = async (change: (p: WtPrefs) => WtPrefs) => {
       const nextPrefs = await update($, prefsAtom, change)
@@ -1403,8 +1962,36 @@ export const register: Register = on => {
           onPress={() => void refresh($, false, true)}
         />
         <Button key="fetch" label={fetching ? '⇣ Fetching…' : '⇣ Fetch'} onPress={() => void refresh($, true, true)} />
+        {snap && !view.creating ? <Button key="new" label="New Worktree…" onPress={() => setView(v => ({ ...v, creating: true }))} /> : null}
       </Box>
     )
+    // The New Worktree form: a branch name, and whether a session starts in it.
+    const newSession = view.newSession ?? true
+    const creator =
+      snap && view.creating ? (
+        <Box flexDirection="column" gap={1} borderStyle="round" borderColor="suggestion" paddingX={1}>
+          <Text weight="semibold">New Worktree</Text>
+          <Input
+            key="new-branch"
+            placeholder="Branch name"
+            submitLabel="Create"
+            onSubmit={text => void createWorktree($, text, newSession)}
+          />
+          <Text dimColor>
+            {`A branch you have locally or on origin is checked out; any other name becomes a new branch from ${snap.base}. The folder goes in ${worktreeFolder(snap, snap.repo, '<branch>').replace(/[\\/][^\\/]+$/, '')}.`}
+          </Text>
+          <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center">
+            <Button
+              key="new-session"
+              plain
+              label={`${box(newSession)} Start a Claude session in it`}
+              onPress={() => setView(v => ({ ...v, newSession: !(v.newSession ?? true) }))}
+            />
+            <Box flexGrow={1} />
+            <Button key="new-cancel" label="Cancel" onPress={() => setView(v => ({ ...v, creating: false }))} />
+          </Box>
+        </Box>
+      ) : null
 
     // Where the data comes from and how fresh it is, under the pane's own title.
     const subtitleText = snap
@@ -1432,11 +2019,14 @@ export const register: Register = on => {
 
     // The filter: one segmented control, the selected segment raised. On the desktop each segment is a
     // drawn piece of the track, its own press.
+    const staleCount = rows.filter(r => isStale(r, now)).length
     const segments: [WtFilter, string, number][] = [
       ['all', 'All', rows.length],
       ['needs', 'Needs You', count('needs')],
       ['review', 'In Review', count('review')],
       ['done', 'Ready', count('done')],
+      // Shown only when there is something stale, or the filter is on.
+      ...(staleCount > 0 || view.filter === 'stale' ? [['stale', 'Stale', staleCount] as [WtFilter, string, number]] : []),
     ]
     const segment = ([f, name, n]: [WtFilter, string, number], i: number) => {
       const chosen = view.filter === f
@@ -1532,7 +2122,7 @@ export const register: Register = on => {
     const shownGroups = GROUPS.filter(g => inFilter(g.id, view.filter))
       .map(g => ({
         g,
-        list: (byGroup.get(g.id) ?? []).filter(r => matches(r, query)),
+        list: (byGroup.get(g.id) ?? []).filter(r => matches(r, query) && (view.filter !== 'stale' || isStale(r, now))),
         folded: !query && view.filter === 'all' && view.collapsed.includes(g.id),
       }))
       .filter(x => x.list.length > 0)
@@ -1799,19 +2389,29 @@ export const register: Register = on => {
       )
     }
 
-    // Opens the removal dialog for these worktrees, at the row it was asked on ('' for the group's heading).
-    const askRemoval = async (paths: string[], at: string) => {
-      if (await isBusy($)) return
-      await setView(v => ({ ...v, at }))
-      await update($, selectedAtom, () => paths)
-      await openConfirm($, false)
-    }
+    const askRemoval = (paths: string[], at: string) => openRemoval($, paths, at)
     // What runs on a row now, '' for nothing.
     const actingOn = (row: WtRow): string => {
       if (removing && busy.startsWith('Removing')) return confirm?.items.some(i => i.ok && i.path === row.path) ? '⧗ removing…' : ''
       if (removing) return selected.includes(row.path) ? '⧗ checking…' : ''
       if (cleaning) return clean?.items.some(i => i.path === row.path) ? '⧗ deleting…' : ''
       return rowBusy && busy.endsWith(` ${row.branch || row.name}...`) ? `⧗ ${busy.split(' ')[0]!.toLowerCase()}…` : ''
+    }
+
+    // The Commit step opens the row's details at its message box.
+    const openCommitBox = async (row: WtRow) => {
+      await setView(v => ({ ...v, expanded: v.expanded.includes(row.path) ? v.expanded : [...v.expanded, row.path] }))
+      void reveal($, `msg:${row.path}`)
+    }
+    // Starts a session in a worktree, the row saying so meanwhile.
+    const startHere = async (row: WtRow, prompt: string) => {
+      if (await isBusy($)) return
+      await update($, busyAtom, () => `Starting a session in ${row.branch || row.name}...`)
+      try {
+        await startSession($, row, prompt)
+      } finally {
+        await update($, busyAtom, () => '')
+      }
     }
 
     const details = (row: WtRow, keep: string) => {
@@ -1845,6 +2445,17 @@ export const register: Register = on => {
               <Box flexDirection="column">
                 {facts ? <Text dimColor>{facts}</Text> : null}
                 {row.pr ? <Link href={row.pr.url} label={`PR ${row.pr.id} · ${row.pr.title} (${row.pr.status})`} /> : null}
+                {row.pr && prFacts(row.pr) ? <Text dimColor>{prFacts(row.pr)}</Text> : null}
+                {row.workItem ? (
+                  <Link
+                    href={row.workItem.url}
+                    label={
+                      row.workItem.title
+                        ? `${row.workItem.type || 'Work item'} ${row.workItem.id} · ${row.workItem.title}${row.workItem.state ? ` (${row.workItem.state})` : ''}`
+                        : `Work item ${row.workItem.id}`
+                    }
+                  />
+                ) : null}
                 {row.status === 'detached' ? <Text dimColor>{detachedText(row)}</Text> : null}
                 {keep && keep !== 'main checkout' ? <Text dimColor>{`kept from cleanup: ${keep}`}</Text> : null}
                 <Text dimColor mono>
@@ -1860,14 +2471,24 @@ export const register: Register = on => {
                   {/* Commit and Discard take the ticked files; untick one to leave it out. */}
                   {dirty.map(d => {
                     const isTicked = !unticked.includes(d)
+                    const kind = changeOf(d.slice(0, 2))
+                    // A modified file opens as a diff against the last commit; a deleted one has nothing to open.
+                    const look = kind === 'modified' || kind === 'type changed' ? 'Diff' : kind === 'deleted' ? '' : 'Open'
                     return (
-                      <Button key={`file:${row.path}:${d}`} plain onPress={() => tick(d)}>
-                        <Text color={isTicked ? 'suggestion' : 'inactive'}>{`${box(isTicked)} `}</Text>
-                        <Text dimColor>{`${changeOf(d.slice(0, 2)).padEnd(9)} `}</Text>
-                        <Text mono dimColor={!isTicked} wrap="truncate-middle">
-                          {pathsOf(d).join(' → ')}
-                        </Text>
-                      </Button>
+                      <Box key={`frow:${row.path}:${d}`} flexDirection="row" gap={1} alignItems="center">
+                        <Box flexShrink={1} minWidth={0}>
+                          <Button key={`file:${row.path}:${d}`} plain onPress={() => tick(d)}>
+                            <Text color={isTicked ? 'suggestion' : 'inactive'}>{`${box(isTicked)} `}</Text>
+                            <Text dimColor>{`${kind.padEnd(9)} `}</Text>
+                            <Text mono dimColor={!isTicked} wrap="truncate-middle">
+                              {pathsOf(d).join(' → ')}
+                            </Text>
+                          </Button>
+                        </Box>
+                        {look ? (
+                          <Button key={`look:${row.path}:${d}`} plain dimColor label={look} onPress={() => openChange($, row, d)} />
+                        ) : null}
+                      </Box>
                     )
                   })}
                   {row.dirtyFiles > dirty.length ? (
@@ -1878,9 +2499,14 @@ export const register: Register = on => {
                     <Input
                       key={`msg:${row.path}`}
                       placeholder="Commit message"
+                      value={view.drafts?.[row.path] ?? ''}
                       submitLabel={`Commit ${plural(picked.length, 'File')}`}
+                      onInput={text => void setView(v => ({ ...v, drafts: { ...(v.drafts ?? {}), [row.path]: text } }))}
                       onSubmit={text => commitTicked($, row, text, unticked)}
                     />
+                    {picked.length > 0 ? (
+                      <Button key={`suggest:${row.path}`} label="Suggest Message" onPress={() => suggestMessage($, row, picked)} />
+                    ) : null}
                     {picked.length > 0 && view.discard !== row.path ? (
                       <Button
                         key={`discard:${row.path}`}
@@ -1962,6 +2588,18 @@ export const register: Register = on => {
                     onPress={() => void $.process.run(['cmd.exe', '/c', 'code', row.path])}
                   />
                 ) : null}
+                {row.status !== 'missing' && !row.main ? (
+                  <Button
+                    key={`start:${row.path}`}
+                    label="Start Session"
+                    onPress={() =>
+                      startHere(
+                        row,
+                        'Look at where the work in this worktree stands (uncommitted changes, unpushed commits, its PR if any), sum it up in a few lines, then wait for what I ask.',
+                      )
+                    }
+                  />
+                ) : null}
                 {row.status !== 'missing' ? (
                   <Button
                     key={`one:${row.path}`}
@@ -1997,7 +2635,7 @@ export const register: Register = on => {
     const rowView = (row: WtRow, g: (typeof GROUPS)[number]) => {
       const status = statusOf(row)
       const here = row.path === herePath
-      const mark = here ? 'This session' : sessionMark(row)
+      const mark = here ? 'This session' : isStale(row, now) ? 'Stale' : sessionMark(row)
       const keep = notRemovable(row, cwd, now)
       const isPicked = selected.includes(row.path)
       const isOpen = view.expanded.includes(row.path)
@@ -2022,14 +2660,24 @@ export const register: Register = on => {
           </Box>
         ) : null
       // The step does itself where the panel can; a step only a person can take opens a session to take it
-      // in, the one waiting for you first. Without one the words stay, dim.
+      // in, the one waiting for you first, or starts one for it where there is none.
       const target = row.sessions.find(s => s.waiting && !s.archived) ?? latest
       const prUrl = step?.does === 'pr' ? newPrUrl(snap?.provider, snap?.base ?? '', row.branch) : ''
-      const act = prUrl
-        ? { tip: 'open the PR page', run: () => shellOpen($, prUrl, 'link') }
-        : step?.does === 'session' && target
-          ? { tip: `open session: ${clip(target.title || '(untitled)', 40)}`, run: () => openSession(target.id) }
-          : null
+      const act = !step
+        ? null
+        : prUrl
+          ? { tip: 'open the PR page', run: () => shellOpen($, prUrl, 'link') }
+          : step.does === 'commit'
+            ? { tip: 'open the commit box', run: () => openCommitBox(row) }
+            : step.does === 'push'
+              ? { tip: `push to origin/${row.branch}`, run: () => pushBranch($, row) }
+              : step.does === 'pull'
+                ? { tip: `fast-forward from origin/${row.branch}`, run: () => pullBranch($, row) }
+                : step.does === 'session' && target
+                  ? { tip: `open session: ${clip(target.title || '(untitled)', 40)}`, run: () => openSession(target.id) }
+                  : step.does === 'session' && step.label !== 'Reply'
+                    ? { tip: 'start a session to do it', run: () => startHere(row, stepPrompt(row, step.text)) }
+                    : null
       if (art) {
         // One drawn strip, a press on it opens the details; the pick box and a step to take are strips of
         // their own laid over its ends.
@@ -2058,6 +2706,7 @@ export const register: Register = on => {
                   size,
                   step: stepPill ? '' : stepText,
                   stepTone: acting ? 'warn' : 'dim',
+                  stepW: stepPill?.width ?? 0,
                 }),
                 label,
               )}
@@ -2346,6 +2995,255 @@ export const register: Register = on => {
       )
     })
     const anyShown = groupViews.length > 0
+    // A card of its own under the groups: a heading like a group's, its body inside the card's fill.
+    const extraCard = (o: {
+      id: string
+      title: string
+      meta: string
+      open: boolean
+      onFold: () => unknown
+      pill?: { label: string; onPress: () => unknown }
+      body: ReturnType<typeof Box>
+    }) => {
+      if (art) {
+        const pill = o.pill ? pillArt(scheme, o.pill.label, 'red', { height: HEAD_H, right: 0 }) : null
+        return veil(
+          <Box key={`card:${o.id}`} flexDirection="column">
+            <Box key={`head:${o.id}`} position="relative">
+              <Button key={`fold:${o.id}`} plain label={`${o.title} ${o.meta}${o.open ? '' : ', folded'}`} onPress={o.onFold}>
+                {pic(groupArt(W, scheme, { tone: 'fg3', title: o.title, meta: o.meta, folded: !o.open, reserve: pill?.width ?? 0 }), `${o.title}: ${o.meta}`)}
+              </Button>
+              {pill && o.pill ? (
+                <Box position="absolute" right={0} top={0}>
+                  <Button key={`pill:${o.id}`} plain label={o.pill.label} onPress={o.pill.onPress}>
+                    {pic(pill.svg, o.pill.label, pill.width)}
+                  </Button>
+                </Box>
+              ) : null}
+            </Box>
+            {o.open ? (
+              <Box flexDirection="column">
+                {pic(capArt(scheme, 'top'), 'card top')}
+                <Box flexDirection="column" gap={1} paddingLeft={2} paddingRight={2} backgroundColor={fill(CELL)}>
+                  {o.body}
+                </Box>
+                {pic(capArt(scheme, 'bottom'), 'card bottom')}
+              </Box>
+            ) : null}
+          </Box>,
+        )
+      }
+      return (
+        <Box key={`card:${o.id}`} flexDirection="column">
+          <Box flexDirection="row" gap={1} alignItems="center">
+            <Text color={locked ? 'inactive' : 'subtle'}>●</Text>
+            <Button key={`fold:${o.id}`} plain onPress={o.onFold}>
+              <Text dimColor>{o.open ? '▾ ' : '▸ '}</Text>
+              <Text weight="semibold">{o.title}</Text>
+            </Button>
+            <Box flexGrow={1}>
+              <Text dimColor>{`${o.meta}${o.open ? '' : '  · folded'}`}</Text>
+            </Box>
+            {o.pill ? (
+              <Button key={`pill:${o.id}`} label={o.pill.label} onPress={o.pill.onPress}>
+                <Text color="error">{o.pill.label}</Text>
+              </Button>
+            ) : null}
+          </Box>
+          {o.open ? (
+            <Box flexDirection="column" gap={1} paddingX={1} backgroundColor={fill(CELL)}>
+              {o.body}
+            </Box>
+          ) : null}
+        </Box>
+      )
+    }
+
+    // Local branches no worktree has checked out: merged ones go in one press, the rest one by one.
+    const allBranches = snap?.branches ?? []
+    const branchList = allBranches.filter(b => !query || b.name.toLowerCase().includes(query.toLowerCase()))
+    const safeBranch = (b: WtBranch) => b.merged || (b.gone && b.unique === 0)
+    const safeBranches = allBranches.filter(safeBranch)
+    const branchPicks = (view.branchPicks ?? []).filter(n => allBranches.some(b => b.name === n))
+    const branchWords = (b: WtBranch) =>
+      b.merged
+        ? 'merged'
+        : b.gone
+          ? b.unique
+            ? `remote gone, ${plural(b.unique, 'commit')} only here`
+            : 'remote gone'
+          : b.remote
+            ? b.ahead
+              ? `on origin, ${b.ahead} ahead`
+              : 'on origin'
+            : b.unique
+              ? `${plural(b.unique, 'commit')} only here`
+              : 'local'
+    const pickBranch = (name: string) =>
+      setView(v => {
+        const cur = v.branchPicks ?? []
+        return { ...v, branchAsk: false, branchPicks: cur.includes(name) ? cur.filter(x => x !== name) : [...cur, name] }
+      })
+    const picked = allBranches.filter(b => branchPicks.includes(b.name))
+    const lost = picked.filter(b => b.unique > 0)
+    const lostCommits = lost.reduce((t, b) => t + b.unique, 0)
+    const branchBody = (
+      <Box flexDirection="column" gap={1}>
+        <Box flexDirection="column">
+          {branchList.map(b => (
+            <Box key={`br:${b.name}`} flexDirection="row" gap={1} alignItems="center">
+              <Button key={`bpick:${b.name}`} plain onPress={() => pickBranch(b.name)}>
+                <Text color={branchPicks.includes(b.name) ? 'suggestion' : 'inactive'}>{box(branchPicks.includes(b.name))}</Text>
+              </Button>
+              {/* The name and its state share what the age and the button leave; both are cut, never wrapped. */}
+              <Box flexGrow={1} flexShrink={1} width={0} minWidth={8} flexDirection="row" gap={1}>
+                <Box flexShrink={1} minWidth={0}>
+                  <Text mono wrap="truncate-end">
+                    {b.name}
+                  </Text>
+                </Box>
+                <Box flexGrow={1} />
+                <Box flexShrink={2} minWidth={0}>
+                  <Text dimColor wrap="truncate-end">
+                    {branchWords(b)}
+                  </Text>
+                </Box>
+              </Box>
+              <Box width={5} flexShrink={0} justifyContent="flex-end">
+                <Text dimColor tabular>
+                  {ago(b.lastCommit, now)}
+                </Text>
+              </Box>
+              <Button key={`bopen:${b.name}`} plain dimColor label="Open as Worktree" onPress={() => createWorktree($, b.name, false)} />
+            </Box>
+          ))}
+        </Box>
+        {picked.length > 0 && view.branchAsk ? (
+          <Box flexDirection="column">
+            <Text weight="semibold">{`Delete ${plural(picked.length, 'local branch', 'local branches')}?`}</Text>
+            {lost.length > 0 ? (
+              <Text color="error" weight="semibold">
+                {`⚠ ${plural(lostCommits, 'commit')} in ${plural(lost.length, 'branch', 'branches')} ${lostCommits === 1 ? 'is' : 'are'} on no remote and not in the base: deleting loses ${lostCommits === 1 ? 'it' : 'them'}.`}
+              </Text>
+            ) : null}
+            <Text dimColor>Branches on origin stay there. Git keeps a deleted branch's commits for a few weeks, findable with git reflog.</Text>
+            <Box flexDirection="row" gap={1} marginTop={1}>
+              <Button key="bdel-yes" label={`Delete ${plural(picked.length, 'Branch', 'Branches')}${lost.length ? ' Anyway' : ''}`} onPress={() => deleteBranches($, picked.map(b => b.name))}>
+                <Text color="error">{`Delete ${plural(picked.length, 'Branch', 'Branches')}${lost.length ? ' Anyway' : ''}`}</Text>
+              </Button>
+              <Button key="bdel-no" label="Cancel" onPress={() => setView(v => ({ ...v, branchAsk: false }))} />
+            </Box>
+          </Box>
+        ) : picked.length > 0 ? (
+          <Box flexDirection="row" gap={1}>
+            <Button key="bdel" label={`Delete ${plural(picked.length, 'Branch', 'Branches')}…`} onPress={() => setView(v => ({ ...v, branchAsk: true }))}>
+              <Text color="error">{`Delete ${plural(picked.length, 'Branch', 'Branches')}…`}</Text>
+            </Button>
+            <Button key="bpick-none" label="Clear Selection" onPress={() => setView(v => ({ ...v, branchPicks: [], branchAsk: false }))} />
+          </Box>
+        ) : null}
+      </Box>
+    )
+    const branchesCard =
+      allBranches.length > 0 && (view.filter === 'all' || view.filter === 'done') && branchList.length > 0
+        ? extraCard({
+            id: 'branches',
+            title: 'Branches Without Worktree',
+            meta: `${branchList.length}`,
+            open: !!view.branchesOpen || !!query,
+            onFold: () => setView(v => ({ ...v, branchesOpen: !v.branchesOpen })),
+            pill:
+              safeBranches.length > 0 && !view.branchAsk
+                ? {
+                    label: `Delete ${safeBranches.length} Merged…`,
+                    onPress: () => setView(v => ({ ...v, branchesOpen: true, branchPicks: safeBranches.map(b => b.name), branchAsk: true })),
+                  }
+                : undefined,
+            body: branchBody,
+          })
+        : null
+
+    // Worktrees the pane removed lately, to make again in a press.
+    const removed = await read($, removedAtom)
+    const removedCard =
+      removed.length > 0 && view.filter === 'all' && !query
+        ? extraCard({
+            id: 'removed',
+            title: 'Recently Removed',
+            meta: `${removed.length}`,
+            open: !!view.removedOpen,
+            onFold: () => setView(v => ({ ...v, removedOpen: !v.removedOpen })),
+            body: (
+              <Box flexDirection="column">
+                {removed.map(r => (
+                  <Box key={`rmd:${r.path}`} flexDirection="row" gap={1} alignItems="center">
+                    <Box flexGrow={1} flexShrink={1} width={0} minWidth={8} flexDirection="row" gap={1}>
+                      <Box flexShrink={1} minWidth={0}>
+                        <Text mono wrap="truncate-end">
+                          {r.branch || r.path.split(/[\\/]/).pop()}
+                        </Text>
+                      </Box>
+                      <Box flexGrow={1} />
+                      <Box flexShrink={2} minWidth={0}>
+                        <Text dimColor wrap="truncate-end">
+                          {`removed ${agoText(r.at, now)} · at ${r.head.slice(0, 8)}${r.branchDeleted ? ' · branch deleted' : ''}`}
+                        </Text>
+                      </Box>
+                    </Box>
+                    <Button key={`restore:${r.path}`} plain label="Restore" onPress={() => restoreWorktree($, r)} />
+                    <Button
+                      key={`forget:${r.path}`}
+                      plain
+                      dimColor
+                      label="Forget"
+                      onPress={() => rememberRemoved($, list => list.filter(x => normPath(x.path) !== normPath(r.path)))}
+                    />
+                  </Box>
+                ))}
+              </Box>
+            ),
+          })
+        : null
+
+    // A repository whose config names no build output: the pane can look for it and write the config.
+    const found = await read($, foundAtom)
+    const finding = await read($, findingAtom)
+    const foundBytes = found ? found.items.reduce((t, i) => t + i.bytes, 0) : 0
+    const findBuild_ =
+      snap && !(snap.build?.dirs.length ?? 0) && rows.some(r => !r.main) ? (
+        finding ? (
+          <Text dimColor>⧗ Looking for build output…</Text>
+        ) : found ? (
+          <Box flexDirection="column" gap={1} borderStyle="round" borderColor="suggestion" paddingX={1}>
+            {found.items.length ? (
+              <Box flexDirection="column">
+                <Text weight="semibold">{`Found ${fmtBytes(foundBytes)} of build output in ${found.path.split(/[\\/]/).pop()}`}</Text>
+                {found.items.map(i => (
+                  <Text key={`found:${i.path}`}>
+                    <Text mono>{i.path}</Text>
+                    <Text dimColor tabular>{`  ${fmtBytes(i.bytes)}`}</Text>
+                  </Text>
+                ))}
+                <Text dimColor>
+                  Folders git ignores that a build or an install makes again. Saved to .claude/worktrees-panel.json, the pane shows them in
+                  every worktree and offers to delete them; bin folders count as binaries, deleted only when ticked.
+                </Text>
+              </Box>
+            ) : (
+              <Text>{`Found no ignored build folders over 1 MB in ${found.path.split(/[\\/]/).pop()}.`}</Text>
+            )}
+            <Box flexDirection="row" gap={1}>
+              {found.items.length ? <Button key="found-save" variant="primary" label="Save to Config" onPress={() => saveFound($)} /> : null}
+              <Button key="found-dismiss" label="Dismiss" onPress={() => update($, foundAtom, () => null)} />
+            </Box>
+          </Box>
+        ) : (
+          <Box flexDirection="row">
+            <Button key="find-build" plain dimColor label="Find Build Output…" onPress={() => findBuild($)} />
+          </Box>
+        )
+      ) : null
+
 
     const options = (
       <Box flexDirection="row" gap={1} flexWrap="wrap">
@@ -2385,6 +3283,7 @@ export const register: Register = on => {
       <Box flexDirection="column" gap={1}>
         {subtitle}
         {veil(toolbar)}
+        {veil(creator)}
         {/* The desktop's heading shows it, in its own room. */}
         {scanning && !art ? (
           <Box flexDirection="column">
@@ -2394,6 +3293,7 @@ export const register: Register = on => {
         ) : null}
         {veil(prCard)}
         {storageCard}
+        {veil(findBuild_)}
         {veil(controls)}
         {error && !removalError ? <Text color="error">{error}</Text> : null}
         {snap ? snap.warnings.map(w => <Text color="warning">{w}</Text>) : null}
@@ -2401,6 +3301,8 @@ export const register: Register = on => {
         <Box flexDirection="column" gap={1}>
           {groupViews}
           {snap && !anyShown ? <Text dimColor>{query ? 'Nothing matches the search.' : 'Nothing in this filter.'}</Text> : null}
+          {branchesCard}
+          {removedCard}
         </Box>
         {veil(options)}
         {version.current ? (

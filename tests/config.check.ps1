@@ -25,6 +25,12 @@ Check 'gitlab host' (Get-PrProvider 'https://gitlab.com/octo/tool.git' $cfg).nam
 Check 'token default' (Get-PrProvider 'https://dev.azure.com/acme/P/_git/r' $cfg).tokenName 'worktrees-panel:ado:acme'
 Check 'token config' (Get-PrProvider 'https://dev.azure.com/acme/P/_git/r' ([pscustomobject]@{ adoTokenName = 'X' })).tokenName 'X'
 
+# Work item ids in branch names.
+foreach ($c in @(@('feature/12345-x', 12345), @('12345-fix', 12345), @('users/al/AB#4567_y', 4567), @('release/2024', 0),
+        @('alex/FasterExport', 0), @('bug/123', 123), @('v2', 0))) {
+    Check "work item $($c[0])" (Get-WorkItemId $c[0]) $c[1]
+}
+
 # Folder patterns: a fake tree with a link that must not be followed.
 $root = Join-Path $env:TEMP "wtp-pattern-$PID"
 New-Item -ItemType Directory -Force "$root\packages\A\build\x64\obj", "$root\packages\B\build\x64\obj", "$root\packages\B\dist", "$root\Elsewhere\build\x64\obj" | Out-Null

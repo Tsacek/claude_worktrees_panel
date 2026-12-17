@@ -1,16 +1,18 @@
 # Worktrees panel for Claude Code
 
-A Claude Code pane for git worktrees: it groups them by what needs doing, shows PR status from Azure
-DevOps or GitHub, the Claude sessions and disk use of each worktree, removes finished worktrees safely,
-and deletes build output.
+A Claude Code pane for git worktrees: it groups them by what needs doing, shows PR status (reviews,
+checks, conflicts) and work items from Azure DevOps or GitHub, the Claude sessions and disk use of each
+worktree, commits, pushes and pulls in place, creates worktrees and starts sessions in them, removes
+finished worktrees safely and brings them back, and deletes build output.
 
 ![The Worktrees pane, a mockup with made-up data](docs/panel.svg)
 
 Every git worktree of the session's repository lands in one group:
 
 - **Needs You**: uncommitted changes, unpushed commits, commits behind the remote, commits after a
-  merged PR, a detached HEAD whose commits are on no branch, or a session waiting for you
-- **In Review**: an open or draft PR
+  merged PR, a detached HEAD whose commits are on no branch, a session waiting for you, or a PR with
+  conflicts, failing checks or changes requested
+- **In Review**: an open or draft PR with none of those
 - **Pushed, No PR**: pushed without a PR
 - **Ready to Remove**: merged PR, no commits, a detached HEAD whose commits are all on a branch or
   the remote, or folder gone (folded by default)
@@ -43,30 +45,47 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
 
 ## Use
 
-- `/worktrees` opens the pane and refreshes if the data is older than a minute.
+- `/worktrees` opens the pane and refreshes if the data is older than a minute. It takes an option:
+  `needs`, `review`, `ready` or `stale` sets the filter (`all` clears it); `clean` scans and opens the
+  removal dialog for every worktree Remove All would take; `new` opens the New Worktree form and
+  `new <branch>` creates it at once; `refresh` and `fetch` do what the buttons do.
+- **New Worktree…**, beside the search box, asks for a branch name. A branch you have locally or on
+  origin is checked out; any other name becomes a new branch from the base. The folder goes next to
+  your other worktrees (their most common parent folder, else `<repo>-worktrees` beside the
+  repository), named after the branch. With **Start a Claude session in it** ticked, a session starts
+  there as well.
 - Under the repository, base branch and scan time, the storage card says what the worktrees take of
   their drive (`11 worktrees use 192 GB · D: Data has 412 GB free of 1.8 TB`), splits it by group in a
   bar with its key, and holds the build output line.
 - The segmented control (All, Needs You, In Review, Ready, each with its count) filters the list; the
-  search box matches branch, worktree name, PR number or title and session titles. Click a group header
-  to fold it.
+  search box matches branch, worktree name, PR number or title, work item number or title and session
+  titles. Click a group header to fold it. **Stale** joins the control when a worktree has seen no
+  commit or session for 30 days and has no open PR; such a worktree is tagged **Stale**.
 - **Sort by**, a pop-up at the end of the filter's row, orders the rows within each group: Recent (the
   default), Oldest, Largest or Name. The choice is kept for every session.
 - Each group is a card, one worktree a line: pick box, branch, status in words (`Draft PR #812`,
-  `3 unpushed`, `Merged #57`, `Folder gone`; its detail is in the line's details), `+ins −del` since the
-  branch-off from the base, last activity, disk size and, when you have something to do, the step as a
-  blue text button: **Commit 2 Files**, **Push 3**, **Pull 1**, **Reply**, **Rebase**, **Create PR**,
-  **New PR** or **Create Branch** (the sentence shows on hover). **Create PR** opens the host's new-PR
-  page for the branch; every other step opens the worktree's session, the one waiting for you first.
+  `Conflicts #820`, `Checks failing #821`, `Approved #822`, `3 unpushed`, `Merged #57`, `Folder gone`;
+  its detail is in the line's details), `+ins −del` since the branch-off from the base, last activity,
+  disk size and, when you have something to do, the step as a blue text button: **Commit 2 Files**,
+  **Push 3**, **Pull 1**, **Reply**, **Resolve Conflicts**, **Fix Checks**, **Address Review**,
+  **Rebase**, **Create PR**, **New PR** or **Create Branch** (the sentence shows on hover).
+  **Commit** opens the details at the commit box; **Push** pushes the branch and **Pull** fast-forwards
+  it to origin (offered only when it has no commits of its own), both in place; **Create PR** opens the
+  host's new-PR page for the branch. The other steps open the worktree's session, the one waiting for
+  you first, or start one there with the step as its task when it has none.
   A worktree ready to remove has no step: its pick box is it. A tag after the branch marks a worktree
   no live session works in: **No session**, or **Session archived** when all of its sessions are. The
   worktree you are in has a solid tag, **This session**, and a bar at the start of its line.
-  Click a line for the details: path, counts, the PR link, the uncommitted files (`modified`, `new`,
-  `deleted` and so on, the first 100), the unpushed commits (hash and subject, the newest 20), the
-  sessions in that worktree (`+N archived` shows that row's archived ones) and
-  Copy Path / Copy Branch / Show in Explorer / Open in VS Code.
-- The details act on that worktree: each changed file has a tick box, ticked to begin with; type a
-  message under them and press Enter or **Commit N Files** to commit the ticked ones and nothing else:
+  Click a line for the details: path, counts, the PR link with its reviews, checks and conflicts, the
+  work item (see PR status), the uncommitted files (`modified`, `new`, `deleted` and so on, the first
+  100), the unpushed commits (hash and subject, the newest 20), the sessions in that worktree
+  (`+N archived` shows that row's archived ones) and Copy Path / Copy Branch / Show in Explorer /
+  Open in VS Code / **Start Session**.
+- The details act on that worktree: each changed file has a tick box, ticked to begin with, and
+  **Diff** (a modified file, against the last commit) or **Open** (a new one) to open it in VS Code;
+  type a message under them, or press **Suggest Message** to have Claude's small model write one from
+  the diff of the ticked files and the branch's recent subjects (the diff, cut to 20,000 characters, is
+  sent to the model), and press Enter or **Commit N Files** to commit the ticked ones and nothing else:
   not the unticked ones, not files past the first 100 listed, not changes staged before (they stay
   staged). New files are added with `git add`, so `.gitignore` holds;
   **Discard N Files…** throws the ticked ones away after asking: new files are deleted, the others go
@@ -88,12 +107,25 @@ click + next to the prompt box, then Plugins, Add marketplace with `Tsacek/claud
   has to wait says so in a toast.
 - **↻ Refresh** re-reads local refs and measures again the worktrees used since their last measurement;
   **⇣ Fetch** runs `git fetch origin --prune` first and measures every size again. A progress bar shows
-  how far a scan is; the old list stays until the new one arrives.
+  how far a scan is; the old list stays until the new one arrives. When a scan finds that a PR was
+  merged, got conflicts, failing checks, a review asking for changes or an approval, or that a session
+  started waiting for you, a toast says so.
+- **Branches Without Worktree** (under the groups, in All and Ready) lists local branches no worktree
+  has checked out: merged, gone from the remote, on origin, or with commits that are nowhere else.
+  **Open as Worktree** checks one out in a new worktree; tick some and **Delete N Branches…** deletes
+  them after asking, warning in red when commits would be lost. **Delete N Merged…** on its header
+  ticks the merged ones, and those gone from the remote with no commits of their own, and asks.
+- **Recently Removed** (under the groups, in All) keeps the last 10 worktrees removed from the pane,
+  with the commit each was at. **Restore** adds the worktree back at its old folder, on its branch, or
+  on a new branch at that commit when the branch was deleted; **Forget** drops it from the list.
 - **The widget** (on by default; the option is at the bottom of the pane) shows `2 need you`,
   `3 in review`, `6 ready to remove · 41 GB` above the prompt of every session in a git repository.
 - While the pane or widget is shown, it refreshes every 10 minutes in the background, leaving the list
   as it is until the new one arrives. Sessions share the result through the mod's store, so only one
   of them runs the scan.
+- **Claude can read the pane** through its `worktrees_status` tool (in a session in a git repository):
+  ask "which of my worktrees need me?" or "what can I clean up?" and it gets each worktree's group,
+  status, counts and next step, from the last scan or a new one. The tool only reads.
 
 ## Repository config
 
@@ -129,7 +161,12 @@ The host comes from the `origin` remote URL:
   token with Code > Read, kept in Windows Credential Manager. When it is missing, refused or blocked,
   a card at the top of the pane says how to fix it; **Store Token…** opens a window that asks for
   the token (hidden input), checks it and saves it. It never passes through the panel.
+  Reviews come from the reviewers' votes, conflicts from the PR's merge status, checks from its build
+  and status policies (blank when the token cannot read them). A branch name with a work item number
+  (`feature/12345-export`, `alex/AB#12345`; not `release/…`) links the work item; its title and state
+  need Work Items > Read on the token, without which the link alone shows.
 - **GitHub** (`github.com`): the GitHub CLI and its own sign-in (`gh auth login`); no token to store.
+  Reviews, checks and conflicts come from the PR's review decision, check rollup and mergeable state.
 - **Anything else**: no PR data. A branch reaches Ready to Remove only when it has no commits beyond the
   base, so a squash-merged branch is not recognized as merged.
 
@@ -153,6 +190,11 @@ The host comes from the `origin` remote URL:
   at once, without a new scan.
 
 ## Deleting build output
+
+Without `buildDirs` in the config, the storage card offers **Find Build Output**: it looks in the
+largest worktree for folders git ignores that take space (`bin`, `obj`, `node_modules`, `target` and
+the like) and lists them; **Save to Config** writes them to `.claude/worktrees-panel.json` in the
+checkout the session runs in (`bin` folders as `binaryDirs`), for you to commit.
 
 With `buildDirs` in the config, the storage card shows the build output of all worktrees and offers
 **Delete Idle Build Output · N GB…** (worktrees with no session active in the last 15 minutes, not
@@ -180,7 +222,8 @@ data does: greying out lays a cover over the strips instead of drawing them agai
 ## Development
 
 - `claude plugin validate <folder>` and `claude plugin test <folder>` check the pane (`tests/panel.test.tsx`).
-- `powershell -File tests/config.check.ps1` checks the remote URL parsing and the folder patterns.
+- `powershell -File tests/config.check.ps1` checks the remote URL parsing, the folder patterns and the
+  work item numbers in branch names.
 - To work on the mod, clone this repository and start Claude Code with `--plugin-dir <clone>`.
 
 ## License

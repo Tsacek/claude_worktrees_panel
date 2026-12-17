@@ -162,15 +162,16 @@ export function capArt(scheme: Scheme, side: 'top' | 'bottom'): string {
 }
 
 // Where a row's columns sit, counted back from its right edge, at width w: the line counts give way
-// first, then the age, then the status narrows and the step, and last the status goes.
-export function rowLayout(w: number) {
-  const c = { step: 124, size: 58, age: 38, diff: 98, status: 150 }
+// first, then the age, then the status narrows and the step, and last the status goes. The step keeps
+// stepW, the width of a button laid over it.
+export function rowLayout(w: number, stepW = 0) {
+  const c = { step: Math.max(124, stepW), size: 58, age: 38, diff: 98, status: 150 }
   const need = () =>
     56 + 140 + (c.status ? c.status + 14 : 0) + (c.diff ? c.diff + 10 : 0) + (c.age ? c.age + 10 : 0) + c.size + 12 + c.step + 16
   if (need() > w) c.diff = 0
   if (need() > w) c.age = 0
   if (need() > w) c.status = Math.max(90, c.status - (need() - w))
-  if (need() > w) c.step = Math.max(84, c.step - (need() - w))
+  if (need() > w) c.step = Math.max(84, stepW, c.step - (need() - w))
   if (need() > w) c.status = 0
   const stepR = -16
   const sizeR = stepR - c.step - 12
@@ -195,10 +196,12 @@ export type RowArt = {
   // Drawn in the row when no strip is laid over its end to press: a dim step, or an action under way.
   step: string
   stepTone: 'dim' | 'warn'
+  // The width of the step's button laid over the row's end, kept clear of the size.
+  stepW?: number
 }
 
 export function rowArt(w: number, scheme: Scheme, r: RowArt): string {
-  const L = rowLayout(w)
+  const L = rowLayout(w, r.stepW ?? 0)
   const y = 22
   // The tag keeps its room, the branch name is cut first; where too little of the name would be left, the
   // tag goes.
