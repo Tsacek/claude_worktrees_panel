@@ -328,8 +328,15 @@ foreach ($f in $sessionFiles) {
 
 # Answers that depend only on two commits are cached across runs: "<base>|<head>" holds the merge-base
 # and the branch-off line counts, "r:<remote>|<head>" the counts behind and ahead of the remote branch.
-# Without a fetch neither commit moves, so a background refresh asks git for neither.
-$cachePath = Join-Path $env:LOCALAPPDATA 'claude-worktrees-panel\stat-cache.json'
+# Without a fetch neither commit moves, so a background refresh asks git for neither. Each repository
+# has its own file: a full scan keeps only the keys it used, which would drop every other repository's.
+$cacheDir = Join-Path $env:LOCALAPPDATA 'claude-worktrees-panel'
+$repoKey = [IO.Path]::GetFullPath($Repo).TrimEnd('\', '/').ToLowerInvariant()
+$sha = [Security.Cryptography.SHA1]::Create()
+$repoHash = (-join ($sha.ComputeHash($utf8.GetBytes($repoKey)) | ForEach-Object { $_.ToString('x2') })).Substring(0, 12)
+$cachePath = Join-Path $cacheDir "stat-cache-$repoHash.json"
+# The one file all repositories shared before.
+Remove-Item -LiteralPath (Join-Path $cacheDir 'stat-cache.json') -Force -ErrorAction SilentlyContinue
 $statCache = @{}
 if (Test-Path $cachePath) {
     try {

@@ -206,7 +206,7 @@ is deleted only when git ignores it and it is no link; links inside it are unlin
 
 `scripts/collect.ps1` does the scan: git runs sequentially, the PR lookups in parallel, and merge-bases,
 branch-off line counts and counts against the remote branch are cached by commit pair in
-`%LOCALAPPDATA%\claude-worktrees-panel\stat-cache.json`, so a scan without a fetch asks git little
+`%LOCALAPPDATA%\claude-worktrees-panel\stat-cache-<repository>.json`, so a scan without a fetch asks git little
 beyond `git status`. The scripts call Git for Windows' `mingw64\bin\git.exe` directly rather than the
 `cmd\git.exe` launcher on the PATH, which halves the cost of each call.
 Session data comes from the desktop app's session records under `%LOCALAPPDATA%\Claude-Data`; a session
