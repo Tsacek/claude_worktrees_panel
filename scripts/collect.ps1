@@ -46,12 +46,15 @@ $fileMax = 100
 function Get-CommitLog([string]$Dir, [string]$Range, [string]$Key) {
     $k = if ($Key) { "log:$Key" } else { '' }
     $lines = if ($k) { $statCache[$k] } else { $null }
+    # Older runs saved a list's own properties in its place; such an entry is asked again.
+    if ($lines -isnot [array]) { $lines = $null }
     if (-not $lines) {
         $lines = @(Invoke-Git $Dir @('log', "-n$listMax", '--format=%h%x09%s', $Range) | Where-Object { $_ })
         if ($k -and $lines.Count) { $statCache[$k] = [object[]]$lines }
     }
     if ($k) { $usedKeys[$k] = $true }
-    return [object[]]@($lines)
+    # The comma keeps a one-line log a list: a function's output is unrolled, and one line becomes a string.
+    return ,[object[]]@($lines)
 }
 
 function Read-ShortStat($lines) {
@@ -342,6 +345,8 @@ if (Test-Path $cachePath) {
     try {
         $cached = [IO.File]::ReadAllText($cachePath) | ConvertFrom-Json
         foreach ($p in $cached.PSObject.Properties) {
+            # A commit log is cached as a list; reading its properties would give the list's own (Length, Rank...).
+            if ($p.Value -is [array]) { $statCache[$p.Name] = [object[]]$p.Value; continue }
             $v = @{}
             foreach ($q in $p.Value.PSObject.Properties) { $v[$q.Name] = $q.Value }
             $statCache[$p.Name] = $v

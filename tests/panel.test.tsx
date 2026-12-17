@@ -1426,3 +1426,14 @@ test('/worktrees takes a filter, clean and new, and says which it knows', async 
   await clock.advance(11 * 60 * 1000)
   await ui.unmount()
 })
+
+test('an opened row draws when its one unpushed commit and one changed file come as plain strings', async ($, on) => {
+  // PowerShell unrolls a one-item list it returns, so a scan from before the fix holds a string here.
+  const one = { ...SNAP.worktrees[0]!, unpushed: 1, log: 'abc1234\tThe only commit' as never, dirtyFiles: 1, dirty: ' M src/a.ts' as never }
+  seed(on, { snap: { ...SNAP, worktrees: [one, SNAP.worktrees[1]!] }, cwd: ELSEWHERE, root: ELSEWHERE })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: `row:${PR_PATH}` })
+  expect(await ui.find({ type: 'Text', text: /The only commit/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: `file:${PR_PATH}: M src/a.ts` })).toBeTruthy()
+  await ui.unmount()
+})

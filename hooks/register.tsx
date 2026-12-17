@@ -224,7 +224,7 @@ function normalize(raw: WtSnapshot): WtSnapshot {
   return {
     ...raw,
     warnings: asArray(raw.warnings),
-    worktrees: asArray(raw.worktrees).map(w => ({ ...w, sessions: asArray(w.sessions) })),
+    worktrees: asArray(raw.worktrees).map(w => ({ ...w, sessions: asArray(w.sessions), log: asArray(w.log), dirty: asArray(w.dirty) })),
   }
 }
 
@@ -2419,8 +2419,9 @@ export const register: Register = on => {
       const shown = row.sessions.filter(s => withArchived || !s.archived)
       const hidden = row.sessions.length - shown.length
       const facts = factsLine(row, now)
-      const log = row.log ?? []
-      const dirty = row.dirty ?? []
+      // asArray: a scan held from before normalize took these lists may have one as a plain string.
+      const log = asArray(row.log)
+      const dirty = asArray(row.dirty)
       const unticked = view.unticked?.[row.path] ?? []
       const picked = dirty.filter(d => !unticked.includes(d))
       const tick = (d: string) =>
