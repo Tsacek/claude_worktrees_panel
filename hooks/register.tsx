@@ -215,6 +215,10 @@ function normPath(p: string): string {
   return p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
 }
 
+function isText(v: unknown): v is string {
+  return typeof v === 'string'
+}
+
 function asArray<T>(v: T[] | T | null | undefined): T[] {
   if (v === null || v === undefined) return []
   return Array.isArray(v) ? v : [v]
@@ -770,7 +774,7 @@ async function commitTicked($: Dollar, row: WtRow, message: string, unticked: st
     $.ui.toast('Write a commit message first.')
     return
   }
-  const picked = (row.dirty ?? []).filter(e => !unticked.includes(e))
+  const picked = asArray(row.dirty).filter(isText).filter(e => !unticked.includes(e))
   if (picked.length === 0) {
     $.ui.toast('Tick a file to commit.')
     return
@@ -2419,9 +2423,9 @@ export const register: Register = on => {
       const shown = row.sessions.filter(s => withArchived || !s.archived)
       const hidden = row.sessions.length - shown.length
       const facts = factsLine(row, now)
-      // asArray: a scan held from before normalize took these lists may have one as a plain string.
-      const log = asArray(row.log)
-      const dirty = asArray(row.dirty)
+      // Text entries only: a scan held from before 0.1.13 may have a list as a string or as an object.
+      const log = asArray(row.log).filter(isText)
+      const dirty = asArray(row.dirty).filter(isText)
       const unticked = view.unticked?.[row.path] ?? []
       const picked = dirty.filter(d => !unticked.includes(d))
       const tick = (d: string) =>
@@ -2633,6 +2637,18 @@ export const register: Register = on => {
       )
     }
 
+    // A row that cannot be drawn says so in its place: a throw would leave the whole pane undrawn.
+    const safeRow = (row: WtRow, g: (typeof GROUPS)[number]) => {
+      try {
+        return rowView(row, g)
+      } catch (err) {
+        return (
+          <Text key={`broken:${row.path}`} color="error">
+            {`${row.branch || row.name}: cannot be drawn (${(err as Error)?.message ?? err}). Refresh reads it again.`}
+          </Text>
+        )
+      }
+    }
     const rowView = (row: WtRow, g: (typeof GROUPS)[number]) => {
       const status = statusOf(row)
       const here = row.path === herePath
@@ -2962,7 +2978,7 @@ export const register: Register = on => {
             {folded ? null : (
               <Box flexDirection="column">
                 {edge('top', list[0]!)}
-                {list.map(r => rowView(r, g))}
+                {list.map(r => safeRow(r, g))}
                 {edge('bottom', list[list.length - 1]!)}
               </Box>
             )}
@@ -2989,7 +3005,7 @@ export const register: Register = on => {
           {panel}
           {folded ? null : (
             <Box flexDirection="column" backgroundColor={fill(CELL)}>
-              {list.map(r => rowView(r, g))}
+              {list.map(r => safeRow(r, g))}
             </Box>
           )}
         </Box>

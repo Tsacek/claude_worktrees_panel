@@ -1437,3 +1437,14 @@ test('an opened row draws when its one unpushed commit and one changed file come
   expect(await ui.find({ type: 'Button', key: `file:${PR_PATH}: M src/a.ts` })).toBeTruthy()
   await ui.unmount()
 })
+
+test('an opened row draws when a held scan has its commit list as an object, as the old cache left it', async ($, on) => {
+  const broken = { Length: 1, Rank: 1, IsFixedSize: true, SyncRoot: ['abc1234\tLost commit'] }
+  const row = { ...SNAP.worktrees[0]!, unpushed: 1, log: [broken] as never }
+  seed(on, { snap: { ...SNAP, worktrees: [row, SNAP.worktrees[1]!] }, cwd: ELSEWHERE, root: ELSEWHERE })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: `row:${PR_PATH}` })
+  expect(await ui.find({ type: 'Text', text: /^Unpushed Commits/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /cannot be drawn/ })).toBeFalsy()
+  await ui.unmount()
+})
